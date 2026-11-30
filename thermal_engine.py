@@ -35,19 +35,46 @@ def extract_word(data):
             if not m: continue
             n=int(m[2]); dates.add(m[1])
             if n in entries: raise ValueError(f'Word 사진 번호 중복: {n}')
-            ids=t.xpath('.//a:blip/@r:embed',namespaces={'a':A,'r':R})
-            if len(ids)!=2 or i+2>=len(tables): raise ValueError(f'사진 구조 오류: {n}')
-            vals={}; temp=tables[i+2]
-            if 'Max. temperature' not in ' '.join(temp.xpath('.//w:t/text()',namespaces={'w':W})): raise ValueError(f'온도 표 구조 오류: {n}')
-            for tr in temp.xpath('./w:tr',namespaces={'w':W}):
-                cs=[''.join(c.xpath('.//w:t/text()',namespaces={'w':W})).strip() for c in tr.xpath('./w:tc',namespaces={'w':W})]
-                if len(cs)>1 and cs[0].lower() in ('sp1','sp2','sp3'):
-                    if cs[1] not in ('','-'):
-                        v=float(cs[1]);
-                        if not math.isfinite(v): raise ValueError('유효하지 않은 온도')
+            # Identify photos by their labelled table columns, never by remaining image order.
+            rows=t.xpath('./w:tr',namespaces={'w':W})
+            def celltext(c): return ''.join(c.xpath('.//w:t/text()',namespaces={'w':W})).strip()
+            labels={'infrared thermal image':0,'visible light reference photo':1}
+            columns={}; photos=[None,None]; consumed=0
+            for row in rows:
+                cells=row.xpath('./w:tc',namespaces={'w':W}); col=0
+                for cell in cells:
+                    span=cell.find('./'+q(W,'tcPr')+'/'+q(W,'gridSpan'))
+                    width=int(span.get(q(W,'val'))) if span is not None else 1
+                    label=celltext(cell).lower()
+                    if label in labels:
+                        for k in range(col,col+width): columns[k]=labels[label]
+                    ids=cell.xpath('.//a:blip/@r:embed',namespaces={'a':A,'r':R})
+                    if ids:
+                        kinds={columns.get(k) for k in range(col,col+width)}
+                        if len(ids)!=1 or len(kinds)!=1 or None in kinds: raise ValueError(f'사진 종류 구분 불가: {n}')
+                        idx=kinds.pop()
+                        if photos[idx] is not None: raise ValueError(f'동일 종류 사진 중복: {n}')
+                        photos[idx]=z.read(paths[ids[0]]); consumed+=1
+                    col+=width
+            if consumed!=len(t.xpath('.//a:blip',namespaces={'a':A})): raise ValueError(f'사진 구조 오류: {n}')
+            vals={}
+            # Search only within this capture block, never the next capture.
+            for temp in tables[i+1:]:
+                text=''.join(temp.xpath('.//w:t/text()',namespaces={'w':W}))
+                if re.search(r'IR_(\d{8})_(\d+)\.jpe?g',text,re.I): break
+                for tr in temp.xpath('./w:tr',namespaces={'w':W}):
+                    cs=[celltext(c) for c in tr.xpath('./w:tc',namespaces={'w':W})]
+                    if 'Max. temperature' in cs:
+                        maxcol=cs.index('Max. temperature'); break
+                else: continue
+                for tr in temp.xpath('./w:tr',namespaces={'w':W}):
+                    cs=[celltext(c) for c in tr.xpath('./w:tc',namespaces={'w':W})]
+                    if len(cs)>maxcol and cs[0].lower() in ('sp1','sp2','sp3') and cs[maxcol] not in ('','-','—','–'):
+                        v=float(cs[maxcol])
+                        if not math.isfinite(v): raise ValueError(f'유효하지 않은 온도: {n}')
                         vals[cs[0].lower()]=v
-            if not {'sp1','sp2'}<=vals.keys(): raise ValueError(f'SP1/SP2 누락: {n}')
-            entries[n]=(z.read(paths[ids[0]]),z.read(paths[ids[1]]),vals)
+                break
+            entries[n]=(*photos,vals)
     if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
     return entries,dates.pop()
 def inspect_excel(data,entries):
@@ -95,6 +122,7 @@ def make_excel(data,entries,allow_duplicates=False):
         setcell(r,c,None)
         for j,k in enumerate(('sp1','sp2','sp3')): setcell(r+19+j,c+7,entries[n][2].get(k,'-'))
         for top,idx,kind in ((r,1,'visible'),(r+9,0,'infrared')):
+            if entries[n][idx] is None: continue
             i=len(rels)+1; name=f'thermal_auto_{i}.jpg'; b=BytesIO()
             with Image.open(BytesIO(entries[n][idx])) as im: im.convert('RGB').save(b,format='JPEG',quality=94)
             files['xl/media/'+name]=b.getvalue(); E.SubElement(rels,q(PK,'Relationship'),Id=f'rId{i}',Type=R+'/image',Target='../media/'+name)
@@ -104,16 +132,18 @@ def make_excel(data,entries,allow_duplicates=False):
             E.SubElement(nv,q(P,'cNvPr'),id=str(i+1),name=f'{n}_{kind}.jpg'); E.SubElement(nv,q(P,'cNvPicPr'))
             bf=E.SubElement(pic,q(P,'blipFill')); E.SubElement(bf,q(A,'blip'),{q(R,'embed'):f'rId{i}'}); E.SubElement(E.SubElement(bf,q(A,'stretch')),q(A,'fillRect'))
             sp=E.SubElement(pic,q(P,'spPr')); xf=E.SubElement(sp,q(A,'xfrm')); E.SubElement(xf,q(A,'off'),x='0',y='0'); E.SubElement(xf,q(A,'ext'),cx=str(CX),cy=str(CY)); E.SubElement(E.SubElement(sp,q(A,'prstGeom'),prst='rect'),q(A,'avLst')); E.SubElement(anchor,q(P,'clientData'))
-    files['xl/drawings/drawing1.xml']=dump(drawing); files['xl/drawings/_rels/drawing1.xml.rels']=dump(rels)
-    rp='xl/worksheets/_rels/sheet1.xml.rels'; sr=xml(files[rp]) if rp in files else E.Element(q(PK,'Relationships'),nsmap={None:PK}); rid='rIdThermalAuto'
-    E.SubElement(sr,q(PK,'Relationship'),Id=rid,Type=R+'/drawing',Target='../drawings/drawing1.xml'); files[rp]=dump(sr)
-    node=E.Element(q(S,'drawing'),{q(R,'id'):rid}); after={'legacyDrawing','legacyDrawingHF','picture','oleObjects','controls','webPublishItems','tableParts','extLst'}
-    for i,child in enumerate(sheet):
-        if E.QName(child).localname in after: sheet.insert(i,node); break
-    else: sheet.append(node)
-    files[path]=dump(sheet); types=xml(files['[Content_Types].xml'])
-    if not any(x.get('Extension')=='jpg' for x in types): E.SubElement(types,q(CT,'Default'),Extension='jpg',ContentType='image/jpeg')
-    E.SubElement(types,q(CT,'Override'),PartName='/xl/drawings/drawing1.xml',ContentType='application/vnd.openxmlformats-officedocument.drawing+xml'); files['[Content_Types].xml']=dump(types)
+    if len(rels):
+        files['xl/drawings/drawing1.xml']=dump(drawing); files['xl/drawings/_rels/drawing1.xml.rels']=dump(rels)
+        rp='xl/worksheets/_rels/sheet1.xml.rels'; sr=xml(files[rp]) if rp in files else E.Element(q(PK,'Relationships'),nsmap={None:PK}); rid='rIdThermalAuto'
+        E.SubElement(sr,q(PK,'Relationship'),Id=rid,Type=R+'/drawing',Target='../drawings/drawing1.xml'); files[rp]=dump(sr)
+        node=E.Element(q(S,'drawing'),{q(R,'id'):rid}); after={'legacyDrawing','legacyDrawingHF','picture','oleObjects','controls','webPublishItems','tableParts','extLst'}
+        for i,child in enumerate(sheet):
+            if E.QName(child).localname in after: sheet.insert(i,node); break
+        else: sheet.append(node)
+        types=xml(files['[Content_Types].xml'])
+        if not any(x.get('Extension')=='jpg' for x in types): E.SubElement(types,q(CT,'Default'),Extension='jpg',ContentType='image/jpeg')
+        E.SubElement(types,q(CT,'Override'),PartName='/xl/drawings/drawing1.xml',ContentType='application/vnd.openxmlformats-officedocument.drawing+xml'); files['[Content_Types].xml']=dump(types)
+    files[path]=dump(sheet)
     # Force recalculation of existing temperature difference formulas on opening.
     wp='xl/workbook.xml'; wr=xml(files[wp]); calc=wr.find(q(S,'calcPr'))
     if calc is not None: calc.set('fullCalcOnLoad','1'); files[wp]=dump(wr)
@@ -122,10 +152,11 @@ def make_excel(data,entries,allow_duplicates=False):
         for name,b in files.items(): z.writestr(name,b)
     result=out.getvalue(); check=load_workbook(BytesIO(result)); ws=check.active
     try:
-        if len(ws._images)!=2*len(slots): raise ValueError('사진 수 검증 실패')
+        if len(ws._images)!=sum(entries[n][idx] is not None for _,_,n in slots for idx in (0,1)): raise ValueError('사진 수 검증 실패')
         expected={}
         for r,c,n in slots:
             for top,idx in ((r,1),(r+9,0)):
+                if entries[n][idx] is None: continue
                 b=BytesIO()
                 with Image.open(BytesIO(entries[n][idx])) as im: im.convert('RGB').save(b,format='JPEG',quality=94)
                 expected[(top-1,c-1)]=b.getvalue()
