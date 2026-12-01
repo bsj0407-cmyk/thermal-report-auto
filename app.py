@@ -28,7 +28,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.2.2')
+st.title('🌡️ 열화상 보고서 자동화 V1.2.3')
 st.caption('Word 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 generation=st.session_state.setdefault('upload_generation',0)
@@ -63,6 +63,8 @@ if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and 
                 stats={ 'visible':sum(entries[n][1] is not None for _,_,n in slots), 'infrared':sum(entries[n][0] is not None for _,_,n in slots), 'temp_missing':sum(3-len(entries[n][2]) for _,_,n in slots)}
                 stats['extras']=[{'사진 번호':n,'측정 지점':label,'온도':value} for _,_,n in slots for label,value in entries.extras.get(n,[])]
                 stats['format']=entries.format_name
+                stats['total']=slots.total
+                stats['preserved']=slots.total-len(slots)
                 stats['assessment'] = []
                 for _,_,n in slots:
                     low, high, delta, status = assess_temperature(entries[n][2])
@@ -74,12 +76,13 @@ if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and 
 if st.session_state.get('results'):
     st.success(f"전체 검증 완료 · 엑셀 {len(st.session_state['results'])}개 · 파일 내부 중복 0건 · 파일 간 중복 0건 · 삽입 실패 0건")
 for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',[])):
-    st.success(name); a,b,c=st.columns(3); a.metric('검사 위치',count); b.metric('삽입 사진',stats['visible']+stats['infrared']); c.metric('매칭 누락',0)
+    st.success(name); a,b,c=st.columns(3); a.metric('신규 입력 위치',count); b.metric('삽입 사진',stats['visible']+stats['infrared']); c.metric('매칭 누락',0)
+    st.caption(f"전체 검사 위치 {stats['total']}개소 · 기존 유지 {stats['preserved']}개소 · 신규 입력 {count}개소")
     st.caption(f"실물 사진 {stats['visible']}장 · 열화상 사진 {stats['infrared']}장")
     if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
         st.warning(f"원본 데이터 없음: 실물 {count-stats['visible']}장 · 열화상 {count-stats['infrared']}장 · 온도 {stats['temp_missing']}개 (정상 처리)")
     st.caption(stats.get('format',''))
-    st.markdown('**🌡️ 온도 편차 판정 결과**')
+    st.markdown('**🌡️ 온도 편차 판정 결과 (신규 입력 대상)**')
     assessment = stats['assessment']
     statuses = ('정상','요주의','부적합','판정 불가')
     counts = {status:sum(row['판정']==status for row in assessment) for status in statuses}
@@ -111,10 +114,11 @@ if st.button('초기화'):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.2.2 기능 안내
+# V1.2.3 기능 안내
 st.divider()
-st.markdown('**📋 V1.2.2 주요 기능**')
+st.markdown('**📋 V1.2.3 주요 기능**')
 for feature in [
+    '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
     '장비 1·2 Word 양식 자동 판별 (JPG / IS2)',
@@ -130,4 +134,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.2.2')
+st.caption('Thermal Report Automation · Version 1.2.3')

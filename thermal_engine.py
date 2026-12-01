@@ -165,29 +165,63 @@ def _extract_is2(z,root):
     if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
     return entries,dates.pop()
 
+class SlotList(list):
+    def __init__(self, slots, total):
+        super().__init__(slots); self.total=total
+
+def drawing_parts(files):
+    sheet=xml(files['xl/worksheets/sheet1.xml'])
+    rp='xl/worksheets/_rels/sheet1.xml.rels'
+    sr=xml(files[rp]) if rp in files else E.Element(q(PK,'Relationships'),nsmap={None:PK})
+    nodes=sheet.findall(q(S,'drawing'))
+    if len(nodes)>1: raise ValueError('복수 drawing 미지원')
+    if not nodes: return None,None,None
+    rid=nodes[0].get(q(R,'id'))
+    rel=next(x for x in sr if x.get('Id')==rid)
+    target=rel.get('Target'); path=target.lstrip('/') if target.startswith('/') else posixpath.normpath(posixpath.join('xl/worksheets',target))
+    dp=posixpath.join(posixpath.dirname(path),'_rels',posixpath.basename(path)+'.rels')
+    return path,dp,rid
+
+def drawing_regions(data):
+    with archive(data) as z: files={n:z.read(n) for n in z.namelist()}
+    path,_,_=drawing_parts(files)
+    if not path: return []
+    regions=[]
+    for anchor in xml(files[path]):
+        frm=anchor.find(q(P,'from')); to=anchor.find(q(P,'to'))
+        if frm is None: raise ValueError('위치 확인 불가 도형: 부분 수정 중단')
+        r=int(frm.findtext(q(P,'row'))); c=int(frm.findtext(q(P,'col')))
+        # One-cell anchors in the established template occupy one photo block.
+        rr=int(to.findtext(q(P,'row'))) if to is not None else r+8
+        cc=int(to.findtext(q(P,'col'))) if to is not None else c+12
+        regions.append((r,rr,c,cc))
+    return regions
+
 def inspect_excel(data,entries):
-    with archive(data) as z:
-        if any(re.match(r'xl/drawings/drawing\d+\.xml$',n) for n in z.namelist()): raise ValueError('기존 사진 또는 도형이 있습니다. 제거 후 다시 등록하세요.')
     wb=load_workbook(BytesIO(data),read_only=False,data_only=False)
     try:
         if len(wb.worksheets)!=1: raise ValueError('단일 시트 양식만 지원합니다.')
-        ws=wb.active; slots=[]; errors=[]
+        ws=wb.active; slots=[]; errors=[]; total=0
+        occupied=drawing_regions(data)
         for row in ws.iter_rows():
             for c in row:
                 if not isinstance(c.value,str) or re.sub(r'\s','',c.value)!='실물사진': continue
                 if c.column not in (1,23): raise ValueError(f'지원하지 않는 양식: {c.coordinate}')
-                r=c.row-8; col=c.column+3; v=ws.cell(r,col).value
+                r=c.row-8; col=c.column+3; v=ws.cell(r,col).value; total+=1
+                if v is None or (isinstance(v,str) and not v.strip()): continue
+                if any(a<r+18 and b>=r-1 and x<col+18 and y>=col-4 for a,b,x,y in occupied):
+                    errors.append(f'{c.coordinate}: 기존 사진 또는 도형과 사진 번호 동시 존재'); continue
                 try:
                     n=int(v); assert float(v)==n and n>0 and not isinstance(v,bool)
                 except (ValueError,TypeError,AssertionError,OverflowError): errors.append(f'{c.coordinate}: 사진 번호 없음/오류'); continue
                 for j in range(3):
-                    if str(ws.cell(r+19+j,col+1).value).strip().upper()!=f'SP{j+1}': raise ValueError(f'온도 입력 위치 불일치: {c.coordinate}')
+                    if str(ws.cell(r+19+j,col+1).value).strip().upper() not in (f'SP{j+1}',f'P{j}'): raise ValueError(f'온도 입력 위치 불일치: {c.coordinate}')
                 slots.append((r,col,n))
         if errors: raise ValueError(' / '.join(errors))
-        if not slots: raise ValueError('실물사진 항목이 없습니다.')
+        if not slots: raise ValueError('입력할 사진 번호가 없습니다.')
         missing=sorted({n for _,_,n in slots if n not in entries})
         dup=sorted(n for n,k in Counter(n for _,_,n in slots).items() if k>1)
-        return slots,missing,dup
+        return SlotList(slots,total),missing,dup
     finally: wb.close()
 def make_excel(data,entries,allow_duplicates=False):
     slots,missing,dup=inspect_excel(data,entries)
@@ -206,24 +240,35 @@ def make_excel(data,entries,allow_duplicates=False):
             target.set('t','inlineStr'); E.SubElement(E.SubElement(target,q(S,'is')),q(S,'t')).text=v
         elif v is not None: E.SubElement(target,q(S,'v')).text=str(v)
     is2=getattr(entries,'format_name','')=='장비 2 (P0·P1·P2)'
-    drawing=E.Element(q(P,'wsDr'),nsmap={'xdr':P,'a':A,'r':R}); rels=E.Element(q(PK,'Relationships'),nsmap={None:PK})
+    oldpath,oldrp,oldrid=drawing_parts(files)
+    drawing=xml(files[oldpath]) if oldpath else E.Element(q(P,'wsDr'),nsmap={'xdr':P,'a':A,'r':R})
+    rels=xml(files[oldrp]) if oldrp and oldrp in files else E.Element(q(PK,'Relationships'),nsmap={None:PK})
+    oldanchors=[E.tostring(a,method='c14n') for a in drawing]; oldrels=[E.tostring(a,method='c14n') for a in rels]
+    original_files=files.copy(); added=0
+    usedids={x.get('Id') for x in rels}; picid=max([int(x.get('id')) for x in drawing.iter(q(P,'cNvPr'))]+[0])
     for r,c,n in slots:
         setcell(r,c,None)
-        if is2:
-            for j in range(3): setcell(r+19+j,c+1,f'P{j}')
+        for j in range(3): setcell(r+19+j,c+1,f'P{j}' if is2 else f'SP{j+1}')
         for j,k in enumerate(('sp1','sp2','sp3')): setcell(r+19+j,c+7,entries[n][2].get(k,'-'))
         for top,idx,kind in ((r,1,'visible'),(r+9,0,'infrared')):
             if entries[n][idx] is None: continue
-            i=len(rels)+1; name=f'thermal_auto_{i}.jpg'; b=BytesIO()
+            i=1
+            while f'rId{i}' in usedids or f'xl/media/thermal_auto_{i}.jpg' in files: i+=1
+            usedids.add(f'rId{i}'); picid+=1; added+=1; name=f'thermal_auto_{i}.jpg'; b=BytesIO()
             with Image.open(BytesIO(entries[n][idx])) as im: im.convert('RGB').save(b,format='JPEG',quality=94)
-            files['xl/media/'+name]=b.getvalue(); E.SubElement(rels,q(PK,'Relationship'),Id=f'rId{i}',Type=R+'/image',Target='../media/'+name)
+            files['xl/media/'+name]=b.getvalue(); E.SubElement(rels,q(PK,'Relationship'),Id=f'rId{i}',Type=R+'/image',Target=posixpath.relpath('xl/media/'+name,posixpath.dirname(oldpath or 'xl/drawings/drawing1.xml')))
             anchor=E.SubElement(drawing,q(P,'oneCellAnchor')); frm=E.SubElement(anchor,q(P,'from'))
             for k,v in [('col',c-1),('colOff',OFFSET),('row',top-1),('rowOff',OFFSET)]: E.SubElement(frm,q(P,k)).text=str(v)
             E.SubElement(anchor,q(P,'ext'),cx=str(CX),cy=str(CY)); pic=E.SubElement(anchor,q(P,'pic')); nv=E.SubElement(pic,q(P,'nvPicPr'))
-            E.SubElement(nv,q(P,'cNvPr'),id=str(i+1),name=f'{n}_{kind}.jpg'); E.SubElement(nv,q(P,'cNvPicPr'))
+            E.SubElement(nv,q(P,'cNvPr'),id=str(picid),name=f'{n}_{kind}.jpg'); E.SubElement(nv,q(P,'cNvPicPr'))
             bf=E.SubElement(pic,q(P,'blipFill')); E.SubElement(bf,q(A,'blip'),{q(R,'embed'):f'rId{i}'}); E.SubElement(E.SubElement(bf,q(A,'stretch')),q(A,'fillRect'))
             sp=E.SubElement(pic,q(P,'spPr')); xf=E.SubElement(sp,q(A,'xfrm')); E.SubElement(xf,q(A,'off'),x='0',y='0'); E.SubElement(xf,q(A,'ext'),cx=str(CX),cy=str(CY)); E.SubElement(E.SubElement(sp,q(A,'prstGeom'),prst='rect'),q(A,'avLst')); E.SubElement(anchor,q(P,'clientData'))
-    if len(rels):
+    if oldpath and added:
+        files[oldpath]=dump(drawing); files[oldrp]=dump(rels)
+        types=xml(files['[Content_Types].xml'])
+        if not any(x.get('Extension')=='jpg' for x in types): E.SubElement(types,q(CT,'Default'),Extension='jpg',ContentType='image/jpeg')
+        files['[Content_Types].xml']=dump(types)
+    elif added:
         files['xl/drawings/drawing1.xml']=dump(drawing); files['xl/drawings/_rels/drawing1.xml.rels']=dump(rels)
         rp='xl/worksheets/_rels/sheet1.xml.rels'; sr=xml(files[rp]) if rp in files else E.Element(q(PK,'Relationships'),nsmap={None:PK}); rid='rIdThermalAuto'
         E.SubElement(sr,q(PK,'Relationship'),Id=rid,Type=R+'/drawing',Target='../drawings/drawing1.xml'); files[rp]=dump(sr)
@@ -243,7 +288,7 @@ def make_excel(data,entries,allow_duplicates=False):
         for name,b in files.items(): z.writestr(name,b)
     result=out.getvalue(); check=load_workbook(BytesIO(result)); ws=check.active
     try:
-        if len(ws._images)!=sum(entries[n][idx] is not None for _,_,n in slots for idx in (0,1)): raise ValueError('사진 수 검증 실패')
+        if added!=sum(entries[n][idx] is not None for _,_,n in slots for idx in (0,1)): raise ValueError('사진 수 검증 실패')
         expected={}
         for r,c,n in slots:
             for top,idx in ((r,1),(r+9,0)):
@@ -254,13 +299,20 @@ def make_excel(data,entries,allow_duplicates=False):
         for image in ws._images:
             anchor=image.anchor._from
             key=(anchor.row,anchor.col)
-            if key not in expected or image._data()!=expected.pop(key): raise ValueError(f'사진 위치 또는 내용 검증 실패: {key}')
+            if key not in expected: continue
+            if image._data()!=expected.pop(key): raise ValueError(f'사진 위치 또는 내용 검증 실패: {key}')
         if expected: raise ValueError('사진 삽입 누락')
         for r,c,n in slots:
             for j,k in enumerate(('sp1','sp2','sp3')):
-                if is2 and ws.cell(r+19+j,c+1).value!=f'P{j}': raise ValueError('측정 지점 명칭 검증 실패')
+                if ws.cell(r+19+j,c+1).value!=(f'P{j}' if is2 else f'SP{j+1}'): raise ValueError('측정 지점 명칭 검증 실패')
                 if ws.cell(r+19+j,c+7).value!=entries[n][2].get(k,'-'): raise ValueError('온도 검증 실패')
     finally: check.close()
+    if oldpath:
+        with archive(result) as z:
+            if [E.tostring(a,method='c14n') for a in xml(z.read(oldpath))][:len(oldanchors)]!=oldanchors: raise ValueError('기존 도형 보존 실패')
+            if oldrp in original_files and [E.tostring(a,method='c14n') for a in xml(z.read(oldrp))][:len(oldrels)]!=oldrels: raise ValueError('기존 사진 관계 보존 실패')
+            for name,b in original_files.items():
+                if name.startswith('xl/media/') and z.read(name)!=b: raise ValueError('기존 사진 보존 실패')
     return result,slots
 
 
@@ -274,8 +326,8 @@ def inspect_batch(books, entries, date):
         label=f'[{i}] {name}'
         try:
             m=re.search(r'(\d{4})(?:\(\d+\))?\.xlsx$',name)
-            if m and m[1]!=date[-4:]: raise ValueError('엑셀 파일명과 Word 촬영일 불일치')
             slots,missing,dup=inspect_excel(data,entries)
+            if m and m[1]!=date[-4:] and slots.total==len(slots): raise ValueError('엑셀 파일명과 Word 촬영일 불일치')
             prepared.append((name,data,slots))
             for r,c,n in slots:
                 addr=f'{get_column_letter(c)}{r}'
