@@ -16,14 +16,13 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.2.0')
+st.title('🌡️ 열화상 보고서 자동화 V1.2.1')
 st.caption('Word 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 generation=st.session_state.setdefault('upload_generation',0)
 word=st.file_uploader('① Word 원본',type=['doc','docx'],key=f'word_{generation}')
 books=st.file_uploader('② 엑셀 보고서',type=['xlsx'],accept_multiple_files=True,key=f'books_{generation}')
 st.caption('현재 업로드된 전체 엑셀의 사진 번호 중복 및 누락을 검사합니다.')
-st.caption('사진 229.3 × 173.3px · SP1~3 / P0~2 · 온도 누락 시 - · 원본 양식 보존')
 # Clear old downloads whenever the uploaded files change.
 import hashlib
 signature=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in ([word] if word else [])+list(books or []))
@@ -80,14 +79,14 @@ if st.button('초기화'):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.2.0 기능 안내
+# V1.2.1 기능 안내
 st.divider()
-st.markdown('**📋 V1.2.0 주요 기능**')
+st.markdown('**📋 V1.2.1 주요 기능**')
 for feature in [
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
     '장비 1·2 Word 양식 자동 판별 (JPG / IS2)',
-    'SP1·SP2·SP3 또는 P0·P1·P2 자동 입력 (누락 시 -)',
+    '장비별 측정 지점 명칭 및 온도 자동 입력 (SP1~3 / P0~2, 온도 누락 시 -)',
     '기타 측정 지점 결과 화면 참고사항 표시 (장비 2)',
     '원본 사진 또는 온도값이 없어도 존재하는 데이터만 자동 입력',
     '기존 병합 셀, 행 높이, 열 너비 및 인쇄 설정 보존',
@@ -98,4 +97,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.2.0')
+st.caption('Thermal Report Automation · Version 1.2.1')

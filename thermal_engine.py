@@ -205,9 +205,12 @@ def make_excel(data,entries,allow_duplicates=False):
         if isinstance(v,str):
             target.set('t','inlineStr'); E.SubElement(E.SubElement(target,q(S,'is')),q(S,'t')).text=v
         elif v is not None: E.SubElement(target,q(S,'v')).text=str(v)
+    is2=getattr(entries,'format_name','')=='장비 2 (P0·P1·P2)'
     drawing=E.Element(q(P,'wsDr'),nsmap={'xdr':P,'a':A,'r':R}); rels=E.Element(q(PK,'Relationships'),nsmap={None:PK})
     for r,c,n in slots:
         setcell(r,c,None)
+        if is2:
+            for j in range(3): setcell(r+19+j,c+1,f'P{j}')
         for j,k in enumerate(('sp1','sp2','sp3')): setcell(r+19+j,c+7,entries[n][2].get(k,'-'))
         for top,idx,kind in ((r,1,'visible'),(r+9,0,'infrared')):
             if entries[n][idx] is None: continue
@@ -255,6 +258,7 @@ def make_excel(data,entries,allow_duplicates=False):
         if expected: raise ValueError('사진 삽입 누락')
         for r,c,n in slots:
             for j,k in enumerate(('sp1','sp2','sp3')):
+                if is2 and ws.cell(r+19+j,c+1).value!=f'P{j}': raise ValueError('측정 지점 명칭 검증 실패')
                 if ws.cell(r+19+j,c+7).value!=entries[n][2].get(k,'-'): raise ValueError('온도 검증 실패')
     finally: check.close()
     return result,slots
