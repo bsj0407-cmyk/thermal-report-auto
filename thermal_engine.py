@@ -22,7 +22,7 @@ def archive(data):
     if sum(i.file_size for i in z.infolist())>750_000_000 or len(z.infolist())>15000:
         z.close(); raise ValueError('파일 내부 용량 제한 초과')
     return z
-def extract_word(data):
+def _extract_smartview(data):
     entries={}; dates=set()
     with archive(data) as z:
         if 'word/document.xml' not in z.namelist(): raise ValueError('XML 기반 Word 파일만 지원합니다. 구형 DOC는 DOCX로 저장하세요.')
@@ -77,6 +77,94 @@ def extract_word(data):
             entries[n]=(*photos,vals)
     if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
     return entries,dates.pop()
+
+class ReportEntries(dict):
+    """Keep the existing tuple contract; store reference metadata separately."""
+    def __init__(self, *args, format_name='', **kwargs):
+        super().__init__(*args, **kwargs)
+        self.format_name = format_name
+        self.extras = {}
+
+IS2_PATTERN = re.compile(r'IR_(\d+)\.IS2', re.I)
+JPG_PATTERN = re.compile(r'IR_(\d{8})_(\d+)\.jpe?g', re.I)
+
+def _cell_text(cell):
+    return ''.join(cell.xpath('.//w:t/text()', namespaces={'w':W})).strip()
+
+def extract_word(data):
+    with archive(data) as z:
+        if 'word/document.xml' not in z.namelist():
+            raise ValueError('XML 기반 Word 파일만 지원합니다. 구형 DOC는 DOCX로 저장하세요.')
+        root=xml(z.read('word/document.xml'))
+        text=_cell_text(root)
+        is2=bool(IS2_PATTERN.search(text)); jpg=bool(JPG_PATTERN.search(text))
+        if is2 and jpg: raise ValueError('서로 다른 장비 양식이 혼합되어 있습니다. 장비별로 등록하세요.')
+        if is2: return _extract_is2(z,root)
+    entries,date=_extract_smartview(data)
+    return ReportEntries(entries,format_name='장비 1 (SP1·SP2·SP3)'),date
+
+def _extract_is2(z,root):
+    from datetime import date as calendar_date
+    entries=ReportEntries(format_name='장비 2 (P0·P1·P2)')
+    dates=set()
+    paths={x.get('Id'):posixpath.normpath(posixpath.join('word',x.get('Target'))) if not x.get('Target').startswith('/') else x.get('Target').lstrip('/') for x in xml(z.read('word/_rels/document.xml.rels')) if x.get('TargetMode')!='External'}
+    tables=root.xpath('.//w:tbl',namespaces={'w':W})
+    current=None; temp_seen=False
+    for t in tables:
+        matches=IS2_PATTERN.findall(_cell_text(t))
+        if matches:
+            numbers={int(x) for x in matches}
+            if len(numbers)!=1: raise ValueError('한 표에 여러 사진 번호가 있습니다.')
+            n=numbers.pop()
+            if n in entries: raise ValueError(f'Word 사진 번호 중복: {n}')
+            photos=[None,None]; labels=set(); consumed=0
+            for row in t.xpath('./w:tr',namespaces={'w':W}):
+                for cell in row.xpath('./w:tc',namespaces={'w':W}):
+                    text=_cell_text(cell)
+                    thermal=bool(IS2_PATTERN.search(text)); visible='가시광선 이미지' in text
+                    ids=cell.xpath('.//a:blip/@r:embed',namespaces={'a':A,'r':R})
+                    if thermal and visible: raise ValueError(f'사진 종류 구분 불가: {n}')
+                    if thermal:
+                        ds=re.findall(r'(\d{4})-(\d{2})-(\d{2})',text)
+                        for y,m,d in ds: dates.add(calendar_date(int(y),int(m),int(d)).strftime('%Y%m%d'))
+                        if not ds: raise ValueError(f'촬영 날짜 없음: {n}')
+                    if thermal or visible: labels.add(0 if thermal else 1)
+                    if not ids: continue
+                    if not (thermal or visible) or len(ids)!=1: raise ValueError(f'사진 종류 구분 불가: {n}')
+                    idx=0 if thermal else 1
+                    if photos[idx] is not None: raise ValueError(f'동일 종류 사진 중복: {n}')
+                    photos[idx]=z.read(paths[ids[0]]); consumed+=1
+            if consumed!=len(t.xpath('.//a:blip',namespaces={'a':A})): raise ValueError(f'사진 구조 오류: {n}')
+            entries[n]=(*photos,{})
+            current=n; temp_seen=False
+            continue
+        if current is None: continue
+        rows=[[_cell_text(c) for c in tr.xpath('./w:tc',namespaces={'w':W})] for tr in t.xpath('./w:tr',namespaces={'w':W})]
+        header=next((i for i,cs in enumerate(rows) if '이름' in cs and '온도' in cs),None)
+        if header is None: continue
+        if temp_seen: raise ValueError(f'온도 표 중복: {current}')
+        temp_seen=True
+        namecol=rows[header].index('이름'); valcol=rows[header].index('온도')
+        vals=entries[current][2]; seen=set()
+        for cs in rows[header+1:]:
+            if len(cs)<=max(namecol,valcol): continue
+            name=cs[namecol].strip(); raw=cs[valcol].strip()
+            if not name: continue
+            key={'P0':'sp1','P1':'sp2','P2':'sp3'}.get(name.upper())
+            if key and key in seen: raise ValueError(f'측정 지점 중복: {current} / {name}')
+            if key: seen.add(key)
+            if raw in ('','-','—','–'):
+                if not key: entries.extras.setdefault(current,[]).append((name,'-'))
+                continue
+            match=re.fullmatch(r'([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?:°\s*C|℃)?',raw,re.I)
+            if not match: raise ValueError(f'온도 형식 오류: {current} / {name} / {raw}')
+            value=float(match[1])
+            if not math.isfinite(value): raise ValueError(f'유효하지 않은 온도: {current}')
+            if key: vals[key]=value
+            else: entries.extras.setdefault(current,[]).append((name,raw))
+    if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
+    return entries,dates.pop()
+
 def inspect_excel(data,entries):
     with archive(data) as z:
         if any(re.match(r'xl/drawings/drawing\d+\.xml$',n) for n in z.namelist()): raise ValueError('기존 사진 또는 도형이 있습니다. 제거 후 다시 등록하세요.')
