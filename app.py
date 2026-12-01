@@ -28,7 +28,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.2.3')
+st.title('🌡️ 열화상 보고서 자동화 V1.2.4')
 st.caption('Word 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 generation=st.session_state.setdefault('upload_generation',0)
@@ -96,7 +96,13 @@ for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',
         st.info(f"판정 불가 {counts['판정 불가']}개소 · 유효 온도값 2개 미만")
     abnormal = [row for row in assessment if row['판정'] != '정상']
     if abnormal:
-        st.table(abnormal)
+        temperature_columns = ('최저(℃)', '최고(℃)', '편차(℃)')
+        display_rows = [
+            {key: (f'{value:.2f}' if key in temperature_columns and value != '-' else value)
+             for key, value in row.items()}
+            for row in abnormal
+        ]
+        st.table(display_rows)
     st.caption('유효한 SP1~3 / P0~2의 최고−최저 온도 기준 · 기타 측정 지점 제외')
     if stats.get('extras'):
         st.markdown('**기타 측정 지점 참고사항**')
@@ -114,9 +120,9 @@ if st.button('초기화'):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.2.3 기능 안내
+# V1.2.4 기능 안내
 st.divider()
-st.markdown('**📋 V1.2.3 주요 기능**')
+st.markdown('**📋 V1.2.4 주요 기능**')
 for feature in [
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
@@ -134,4 +140,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.2.3')
+st.caption('Thermal Report Automation · Version 1.2.4')
