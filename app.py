@@ -4,6 +4,18 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from pathlib import Path
 import re
 from thermal_engine import extract_word, inspect_batch, make_excel
+from decimal import Decimal
+
+def assess_temperature(values):
+    points = [Decimal(str(values[k])) for k in ('sp1','sp2','sp3') if k in values and values[k] is not None and values[k] != '-']
+    points = [v for v in points if v.is_finite()]
+    if len(points) < 2:
+        return (float(min(points)) if points else '-', float(max(points)) if points else '-', '-', '판정 불가')
+    low, high = min(points), max(points)
+    delta = high - low
+    status = '부적합' if delta >= 10 else '요주의' if delta >= 5 else '정상'
+    return float(low), float(high), float(delta), status
+
 st.set_page_config(page_title='열화상 보고서 자동화',page_icon='🌡️',layout='centered')
 # Hide Streamlit's top-right toolbar (visual only).
 st.markdown("""
@@ -16,7 +28,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.2.1')
+st.title('🌡️ 열화상 보고서 자동화 V1.2.2')
 st.caption('Word 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 generation=st.session_state.setdefault('upload_generation',0)
@@ -51,6 +63,10 @@ if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and 
                 stats={ 'visible':sum(entries[n][1] is not None for _,_,n in slots), 'infrared':sum(entries[n][0] is not None for _,_,n in slots), 'temp_missing':sum(3-len(entries[n][2]) for _,_,n in slots)}
                 stats['extras']=[{'사진 번호':n,'측정 지점':label,'온도':value} for _,_,n in slots for label,value in entries.extras.get(n,[])]
                 stats['format']=entries.format_name
+                stats['assessment'] = []
+                for _,_,n in slots:
+                    low, high, delta, status = assess_temperature(entries[n][2])
+                    stats['assessment'].append({'사진 번호':n,'최저(℃)':low,'최고(℃)':high,'편차(℃)':delta,'판정':status})
                 results.append((Path(name).stem+'_자동입력완료.xlsx',output,table,len(slots),stats))
                 progress.progress((i+1)/len(prepared))
             st.session_state['results']=results
@@ -63,6 +79,22 @@ for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',
     if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
         st.warning(f"원본 데이터 없음: 실물 {count-stats['visible']}장 · 열화상 {count-stats['infrared']}장 · 온도 {stats['temp_missing']}개 (정상 처리)")
     st.caption(stats.get('format',''))
+    st.markdown('**🌡️ 온도 편차 판정 결과**')
+    assessment = stats['assessment']
+    statuses = ('정상','요주의','부적합','판정 불가')
+    counts = {status:sum(row['판정']==status for row in assessment) for status in statuses}
+    for col,status in zip(st.columns(4),statuses):
+        col.metric(status, counts[status])
+    if counts['부적합']:
+        st.error(f"부적합 {counts['부적합']}개소 · 온도 편차 10℃ 이상")
+    if counts['요주의']:
+        st.warning(f"요주의 {counts['요주의']}개소 · 온도 편차 5℃ 이상 10℃ 미만")
+    if counts['판정 불가']:
+        st.info(f"판정 불가 {counts['판정 불가']}개소 · 유효 온도값 2개 미만")
+    abnormal = [row for row in assessment if row['판정'] != '정상']
+    if abnormal:
+        st.table(abnormal)
+    st.caption('유효한 SP1~3 / P0~2의 최고−최저 온도 기준 · 기타 측정 지점 제외')
     if stats.get('extras'):
         st.markdown('**기타 측정 지점 참고사항**')
         st.table(stats['extras'])
@@ -79,14 +111,15 @@ if st.button('초기화'):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.2.1 기능 안내
+# V1.2.2 기능 안내
 st.divider()
-st.markdown('**📋 V1.2.1 주요 기능**')
+st.markdown('**📋 V1.2.2 주요 기능**')
 for feature in [
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
     '장비 1·2 Word 양식 자동 판별 (JPG / IS2)',
     '장비별 측정 지점 명칭 및 온도 자동 입력 (SP1~3 / P0~2, 온도 누락 시 -)',
+    '온도 편차 자동 판정 (5℃ 이상 요주의, 10℃ 이상 부적합, 유효 온도 2개 미만 판정 불가)',
     '기타 측정 지점 결과 화면 참고사항 표시 (장비 2)',
     '원본 사진 또는 온도값이 없어도 존재하는 데이터만 자동 입력',
     '기존 병합 셀, 행 높이, 열 너비 및 인쇄 설정 보존',
@@ -97,4 +130,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.2.1')
+st.caption('Thermal Report Automation · Version 1.2.2')
