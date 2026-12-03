@@ -165,6 +165,88 @@ def _extract_is2(z,root):
     if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
     return entries,dates.pop()
 
+def extract_report(data):
+    """Dispatch by actual file signature, not the filename."""
+    if data.startswith(b'%PDF-'):
+        return extract_pdf(data)
+    return extract_word(data)
+
+
+def extract_pdf(data):
+    import pymupdf as fitz
+    from datetime import date as calendar_date
+    entries=ReportEntries(format_name='장비 3 (Sp1·Sp2·Sp3)')
+    dates=set()
+    with fitz.open(stream=data, filetype='pdf') as doc:
+        if doc.needs_pass: raise ValueError('암호화된 PDF는 지원하지 않습니다.')
+        for page in doc:
+            p=page.number+1
+            if page.rotation or abs(page.rect.width-595.276)>2 or abs(page.rect.height-841.89)>2:
+                raise ValueError(f'PDF {p}페이지: 지원하지 않는 페이지 크기/회전')
+            text=page.get_text()
+            numbers={int(x) for x in re.findall(r'IR_(\d+)\.jpe?g',text,re.I)}
+            if len(numbers)!=1 or not re.search(r'FLIR\s+T540',text,re.I):
+                raise ValueError(f'PDF {p}페이지: 장비 또는 사진 번호 확인 불가')
+            n=numbers.pop()
+            if n in entries: raise ValueError(f'PDF 사진 번호 중복: {n}')
+            ds=set(re.findall(r'\b(\d{4})-(\d{2})-(\d{2})\b',text))
+            if len(ds)!=1: raise ValueError(f'PDF {p}페이지: 촬영일 확인 불가')
+            dates.update(calendar_date(*map(int,d)).strftime('%Y%m%d') for d in ds)
+            words=page.get_text('words')
+            left=[w for w in words if 45<=w[0]<210 and 85<=w[1]<350]
+            headers=[w for w in left if w[4]=='측정']
+            if len(headers)!=1: raise ValueError(f'PDF {p}페이지: 측정 표 확인 불가')
+            start=headers[0][3]
+            ends=[w[1] for w in left if w[1]>start and (w[4].startswith('알람') or w[4].startswith('매개변수'))]
+            if not ends: raise ValueError(f'PDF {p}페이지: 측정 표 경계 확인 불가')
+            end=min(ends)
+            rows=[]
+            for w in sorted((w for w in left if start<=w[1]<end),key=lambda w:(w[1],w[0])):
+                if rows and abs(rows[-1][0][1]-w[1])<4: rows[-1].append(w)
+                else: rows.append([w])
+            vals={}; seen=set()
+            for row in rows:
+                label=' '.join(w[4] for w in sorted(row,key=lambda w:w[0]) if w[0]<140).strip()
+                raw=' '.join(w[4] for w in sorted(row,key=lambda w:w[0]) if w[0]>=140).strip()
+                if not label: continue
+                key=label.lower()
+                if key in seen: raise ValueError(f'PDF {p}페이지: 측정 지점 중복 {label}')
+                seen.add(key)
+                value='-'
+                if raw not in ('','-','—','–'):
+                    m=re.fullmatch(r'([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?:°\s*C|℃)?',raw,re.I)
+                    if not m: raise ValueError(f'PDF {p}페이지: 온도 형식 오류 {label} / {raw}')
+                    value=float(m[1])
+                    if not math.isfinite(value): raise ValueError(f'PDF {p}페이지: 유효하지 않은 온도')
+                if key in ('sp1','sp2','sp3'):
+                    if value!='-': vals[key]=value
+                else: entries.extras.setdefault(n,[]).append((label,value))
+            # Render the actual page region so vector spot markers and scale labels survive.
+            # Detect the large image separately from the logo and narrow color scale.
+            images=[fitz.Rect(i['bbox']) for i in page.get_image_info() if i['width']>=100 and i['height']>=100]
+            photos=[]
+            for top,bottom,thermal in ((105,344,True),(377,616,False)):
+                candidates=[r for r in images if r.x0>210 and r.width>200 and top<=r.y0<=top+8 and r.y1<=bottom]
+                if len(candidates)>1: raise ValueError(f'PDF {p}페이지: 사진 종류 구분 불가')
+                if not candidates:
+                    photos.append(None); continue
+                r=candidates[0]
+                clip=fitz.Rect(r.x0,97,r.x1+22,r.y1) if thermal else r
+                if thermal:
+                    # Include °C and both scale endpoints, but exclude the filename and timestamp.
+                    # Mask the timestamp above the thermal image, leaving the scale unit intact.
+                    pix=page.get_pixmap(matrix=fitz.Matrix(3,3),clip=clip,alpha=False)
+                    im=Image.open(BytesIO(pix.tobytes('png'))).convert('RGB')
+                    from PIL import ImageDraw
+                    ImageDraw.Draw(im).rectangle((0,0,round((r.x1-r.x0)*3)-1,round((r.y0-clip.y0)*3)-1),fill='white')
+                    b=BytesIO(); im.save(b,format='PNG'); photos.append(b.getvalue())
+                else:
+                    photos.append(page.get_pixmap(matrix=fitz.Matrix(3,3),clip=clip,alpha=False).tobytes('png'))
+            entries[n]=(*photos,vals)
+    if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
+    return entries,dates.pop()
+
+
 class SlotList(list):
     def __init__(self, slots, total):
         super().__init__(slots); self.total=total
@@ -239,7 +321,7 @@ def make_excel(data,entries,allow_duplicates=False):
         if isinstance(v,str):
             target.set('t','inlineStr'); E.SubElement(E.SubElement(target,q(S,'is')),q(S,'t')).text=v
         elif v is not None: E.SubElement(target,q(S,'v')).text=str(v)
-    is2=getattr(entries,'format_name','')=='장비 2 (P0·P1·P2)'
+    labels={'장비 2 (P0·P1·P2)':('P0','P1','P2'), '장비 3 (Sp1·Sp2·Sp3)':('Sp1','Sp2','Sp3')}.get(getattr(entries,'format_name',''),('SP1','SP2','SP3'))
     oldpath,oldrp,oldrid=drawing_parts(files)
     drawing=xml(files[oldpath]) if oldpath else E.Element(q(P,'wsDr'),nsmap={'xdr':P,'a':A,'r':R})
     rels=xml(files[oldrp]) if oldrp and oldrp in files else E.Element(q(PK,'Relationships'),nsmap={None:PK})
@@ -248,7 +330,7 @@ def make_excel(data,entries,allow_duplicates=False):
     usedids={x.get('Id') for x in rels}; picid=max([int(x.get('id')) for x in drawing.iter(q(P,'cNvPr'))]+[0])
     for r,c,n in slots:
         setcell(r,c,None)
-        for j in range(3): setcell(r+19+j,c+1,f'P{j}' if is2 else f'SP{j+1}')
+        for j in range(3): setcell(r+19+j,c+1,labels[j])
         for j,k in enumerate(('sp1','sp2','sp3')): setcell(r+19+j,c+7,entries[n][2].get(k,'-'))
         for top,idx,kind in ((r,1,'visible'),(r+9,0,'infrared')):
             if entries[n][idx] is None: continue
@@ -304,7 +386,7 @@ def make_excel(data,entries,allow_duplicates=False):
         if expected: raise ValueError('사진 삽입 누락')
         for r,c,n in slots:
             for j,k in enumerate(('sp1','sp2','sp3')):
-                if ws.cell(r+19+j,c+1).value!=(f'P{j}' if is2 else f'SP{j+1}'): raise ValueError('측정 지점 명칭 검증 실패')
+                if ws.cell(r+19+j,c+1).value!=(labels[j]): raise ValueError('측정 지점 명칭 검증 실패')
                 if ws.cell(r+19+j,c+7).value!=entries[n][2].get(k,'-'): raise ValueError('온도 검증 실패')
     finally: check.close()
     if oldpath:
@@ -327,12 +409,12 @@ def inspect_batch(books, entries, date):
         try:
             m=re.search(r'(\d{4})(?:\(\d+\))?\.xlsx$',name)
             slots,missing,dup=inspect_excel(data,entries)
-            if m and m[1]!=date[-4:] and slots.total==len(slots): raise ValueError('엑셀 파일명과 Word 촬영일 불일치')
+            if m and m[1]!=date[-4:] and slots.total==len(slots): raise ValueError('엑셀 파일명과 원본 촬영일 불일치')
             prepared.append((name,data,slots))
             for r,c,n in slots:
                 addr=f'{get_column_letter(c)}{r}'
                 locations[n].append((i,label,addr))
-                if n in missing: errors.append(f'Word에 없는 사진 번호 {n}: {label} / {addr}')
+                if n in missing: errors.append(f'원본에 없는 사진 번호 {n}: {label} / {addr}')
         except Exception as e:
             errors.append(f'{label}: {e}')
     for n,places in sorted(locations.items()):

@@ -3,7 +3,7 @@ from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from pathlib import Path
 import re
-from thermal_engine import extract_word, inspect_batch, make_excel
+from thermal_engine import extract_report, inspect_batch, make_excel
 from decimal import Decimal
 
 def assess_temperature(values):
@@ -28,11 +28,11 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.2.4')
-st.caption('Word 원본 → 엑셀 자동 입력 → 다운로드')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.0')
+st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 generation=st.session_state.setdefault('upload_generation',0)
-word=st.file_uploader('① Word 원본',type=['doc','docx'],key=f'word_{generation}')
+word=st.file_uploader('① Word / PDF 원본',type=['doc','docx','pdf'],key=f'word_{generation}')
 books=st.file_uploader('② 엑셀 보고서',type=['xlsx'],accept_multiple_files=True,key=f'books_{generation}')
 st.caption('현재 업로드된 전체 엑셀의 사진 번호 중복 및 누락을 검사합니다.')
 # Clear old downloads whenever the uploaded files change.
@@ -44,8 +44,8 @@ if st.session_state.get('input_signature')!=signature:
 if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and books)):
     st.session_state.pop('results',None)
     try:
-        entries,date=extract_word(word.getvalue())
-        st.info(f'{entries.format_name} / 촬영일 {date} / Word 사진 번호 {len(entries)}개')
+        entries,date=extract_report(word.getvalue())
+        st.info(f'{entries.format_name} / 촬영일 {date} / 원본 사진 번호 {len(entries)}개')
         prepared,errors=inspect_batch([(f.name,f.getvalue()) for f in books],entries,date)
         if errors:
             st.error('사진 번호 검증 실패: 전체 작업을 중단했습니다.')
@@ -103,7 +103,7 @@ for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',
             for row in abnormal
         ]
         st.table(display_rows)
-    st.caption('유효한 SP1~3 / P0~2의 최고−최저 온도 기준 · 기타 측정 지점 제외')
+    st.caption('유효한 SP1~3 / P0~2 / Sp1~3의 최고−최저 온도 기준 · 기타 측정 지점 제외')
     if stats.get('extras'):
         st.markdown('**기타 측정 지점 참고사항**')
         st.table(stats['extras'])
@@ -120,17 +120,17 @@ if st.button('초기화'):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.2.4 기능 안내
+# V1.3.0 기능 안내
 st.divider()
-st.markdown('**📋 V1.2.4 주요 기능**')
+st.markdown('**📋 V1.3.0 주요 기능**')
 for feature in [
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
-    '장비 1·2 Word 양식 자동 판별 (JPG / IS2)',
-    '장비별 측정 지점 명칭 및 온도 자동 입력 (SP1~3 / P0~2, 온도 누락 시 -)',
+    '장비 1·2 Word 및 장비 3 FLIR T540 PDF 자동 판별',
+    '장비별 측정 지점 명칭 및 온도 자동 입력 (SP1~3 / P0~2 / Sp1~3, 온도 누락 시 -)',
     '온도 편차 자동 판정 (5℃ 이상 요주의, 10℃ 이상 부적합, 유효 온도 2개 미만 판정 불가)',
-    '기타 측정 지점 결과 화면 참고사항 표시 (장비 2)',
+    '기타 측정 지점 결과 화면 참고사항 표시 (장비 2·3)',
     '원본 사진 또는 온도값이 없어도 존재하는 데이터만 자동 입력',
     '기존 병합 셀, 행 높이, 열 너비 및 인쇄 설정 보존',
     '전체 엑셀 파일 내부·파일 간 중복 및 사진 누락 검사',
@@ -140,4 +140,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.2.4')
+st.caption('Thermal Report Automation · Version 1.3.0')
