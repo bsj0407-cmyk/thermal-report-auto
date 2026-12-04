@@ -28,39 +28,53 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.1')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.2')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
+def start_job():
+    st.session_state['running']=True
+    st.session_state.pop('results',None)
+    st.session_state.pop('job_summary',None)
+
+running=st.session_state.get('running',False)
 generation=st.session_state.setdefault('upload_generation',0)
-word=st.file_uploader('① Word / PDF 원본',type=['doc','docx','pdf'],key=f'word_{generation}')
-books=st.file_uploader('② 엑셀 보고서',type=['xlsx'],accept_multiple_files=True,key=f'books_{generation}')
+word=st.file_uploader('① Word / PDF 원본',type=['doc','docx','pdf'],key=f'word_{generation}',disabled=running)
+books=st.file_uploader('② 엑셀 보고서',type=['xlsx'],accept_multiple_files=True,key=f'books_{generation}',disabled=running)
 st.caption('현재 업로드된 전체 엑셀의 사진 번호 중복 및 누락을 검사합니다.')
 # Clear old downloads whenever the uploaded files change.
 import hashlib
 signature=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in ([word] if word else [])+list(books or []))
 if st.session_state.get('input_signature')!=signature:
     st.session_state.pop('results',None)
+    st.session_state.pop('job_summary',None)
     st.session_state['input_signature']=signature
-if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and books)):
-    st.session_state.pop('results',None)
+st.button('③ 자동화 작업 진행 중…' if running else '③ 자동화 작업 시작',type='primary',disabled=running or not(word and books),on_click=start_job,key='start_job')
+if running:
     progress=st.progress(0,text='원본 파일 분석 중…')
+    checklist=st.empty()
+    stages=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
+    stage=0
+    meta={}
     def update(percent, message):
         progress.progress(int(percent),text=f'{int(percent)}% · {message}')
+        with checklist.container():
+            for j,label in enumerate(stages):
+                st.markdown(f"{'✅' if j<stage else '⏳' if j==stage else '○'} {label}")
     try:
-        update(5,'원본 파일 및 장비 판별 중…')
+        update(0,'원본 파일 및 장비 판별 중…')
+        stage=1
         def pdf_progress(done,total):
             update(5+45*done/max(total,1),f'PDF 사진 및 온도 추출 중 · {done}/{total}페이지 완료')
-        if not word.getvalue().startswith(b'%PDF-'): update(5,'Word 사진 및 온도 추출 중…')
+        update(5,'원본 사진 및 온도 추출 중…')
         entries,date=extract_report(word.getvalue(),progress=pdf_progress)
+        meta={'format':entries.format_name,'date':date,'count':len(entries)}
+        stage=2
         update(50,'원본 추출 완료 · 엑셀 검증 중…')
-        st.info(f'{entries.format_name} / 촬영일 {date} / 원본 사진 번호 {len(entries)}개')
         prepared,errors=inspect_batch([(f.name,f.getvalue()) for f in books],entries,date,progress=lambda done,total,name:update(50+15*done/max(total,1),f"엑셀 검증 중 · {done}/{total}개 완료 · {name}"))
         if errors:
-            progress.empty()
-            st.error('사진 번호 검증 실패: 전체 작업을 중단했습니다.')
-            for error in errors: st.error(error)
+            st.session_state['job_summary']={**meta,'errors':errors,'stage':stage}
         else:
-            results=[]; update(65,"엑셀 검증 완료 · 자동 입력 시작")
+            stage=3; results=[]; update(65,"엑셀 검증 완료 · 자동 입력 시작")
             for i,(name,data,slots) in enumerate(prepared):
                 try:
                     def excel_progress(done,total,phase):
@@ -85,14 +99,38 @@ if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and 
                 results.append((Path(name).stem+'_자동입력완료.xlsx',output,table,len(slots),stats))
                 update(65+34*(i+1)/len(prepared),f"엑셀 {i+1}/{len(prepared)}개 처리 완료")
             st.session_state['results']=results
+            stage=4
+            update(99,'최종 결과 정리 중…')
+            st.session_state['job_summary']={**meta,'errors':[],'stage':5}
+            stage=5
             update(100,'자동화 작업 완료 · 다운로드 준비 완료')
     except Exception as e:
-        progress.empty()
-        st.error(f'전체 작업 중단: {e}')
-if st.session_state.get('results'):
-    st.success(f"전체 검증 완료 · 엑셀 {len(st.session_state['results'])}개 · 파일 내부 중복 0건 · 파일 간 중복 0건 · 삽입 실패 0건")
+        st.session_state.pop('results',None)
+        st.session_state['job_summary']={**meta,'errors':[str(e)],'stage':stage}
+    finally:
+        st.session_state['running']=False
+    st.rerun()
+summary=st.session_state.get('job_summary')
+if summary:
+    errors=summary['errors']
+    with st.container(border=True):
+        st.markdown('**자동화 작업 결과**')
+        st.markdown(':red[● 작업 중단]' if errors else ':green[● 작업 완료]')
+        if 'format' in summary:
+            a,b,c=st.columns(3)
+            a.markdown('**장비 유형**'); a.write(summary['format'])
+            b.metric('촬영일',summary['date'])
+            c.metric('원본 사진 번호',summary['count'])
+        st.divider()
+        if errors:
+            labels=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
+            st.markdown(f':red[**{labels[min(summary["stage"],4)]} 실패 · 오류 {len(errors)}건**]')
+            st.write('전체 작업을 중단했습니다.')
+            for error in errors: st.text(error)
+        else:
+            st.write(f"전체 검증 완료 · 엑셀 {len(st.session_state.get('results',[]))}개 · 파일 내부 중복 0건 · 파일 간 중복 0건 · 삽입 실패 0건")
 for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',[])):
-    st.success(name); a,b,c=st.columns(3); a.metric('신규 입력 위치',count); b.metric('삽입 사진',stats['visible']+stats['infrared']); c.metric('매칭 누락',0)
+    st.markdown('**완성 보고서**'); st.text(name); a,b,c=st.columns(3); a.metric('신규 입력 위치',count); b.metric('삽입 사진',stats['visible']+stats['infrared']); c.metric('매칭 누락',0)
     st.caption(f"전체 검사 위치 {stats['total']}개소 · 기존 유지 {stats['preserved']}개소 · 신규 입력 {count}개소")
     st.caption(f"실물 사진 {stats['visible']}장 · 열화상 사진 {stats['infrared']}장")
     if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
@@ -130,16 +168,18 @@ if st.session_state.get('results'):
     with ZipFile(buf,'w',ZIP_DEFLATED) as z:
         for i,(name,data,*_) in enumerate(st.session_state['results']): z.writestr(f'{i+1:02d}_{name}',data)
     st.download_button('전체 ZIP 다운로드',buf.getvalue(),'thermal_reports.zip',mime='application/zip')
-if st.button('초기화'):
+if st.button('초기화',disabled=running):
+    st.session_state.pop('job_summary',None)
     st.session_state.pop('results',None)
     st.session_state.pop('input_signature',None)
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.1 기능 안내
+# V1.3.2 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.1 주요 기능**')
+st.markdown('**📋 V1.3.2 주요 기능**')
 for feature in [
+    '실시간 진행률 및 작업 단계 체크리스트, 결과 요약 카드',
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
@@ -156,4 +196,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.1')
+st.caption('Thermal Report Automation · Version 1.3.2')
