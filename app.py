@@ -29,6 +29,8 @@ def group_validation_errors(errors, format_name):
             group['rows'].append({'사진 번호': number, '오류 셀': cell, '현재 입력값': current, '수정할 값': expected})
     return groups
 
+STATUS_DOTS = {'정상': '🟢', '요주의': '🟡', '부적합': '🔴', '판정 불가': '⚪'}
+
 def assess_temperature(values):
     points = [Decimal(str(values[k])) for k in ('sp1','sp2','sp3') if k in values and values[k] is not None and values[k] != '-']
     points = [v for v in points if v.is_finite()]
@@ -51,7 +53,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.5')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.6')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 def start_job():
@@ -172,26 +174,17 @@ if results:
     statuses = ('정상','요주의','부적합','판정 불가')
     def count_status(assessment):
         return {status: sum(row['판정']==status for row in assessment) for status in statuses}
-    totals = count_status([row for _,_,_,_,stats in results for row in stats['assessment']])
-    with st.container(border=True):
-        st.markdown('**전체 보고서 요약**')
-        a,b,c,d = st.columns(4)
-        a.metric('완성 보고서',len(results))
-        b.metric('신규 입력',sum(count for _,_,_,count,_ in results))
-        c.metric('삽입 사진',sum(stats['visible']+stats['infrared'] for _,_,_,_,stats in results))
-        d.metric('매칭 누락',0)
-        st.caption(f"전체 검사 위치 {sum(stats['total'] for _,_,_,_,stats in results)}개소 · 기존 유지 {sum(stats['preserved'] for _,_,_,_,stats in results)}개소")
-        st.divider()
-        st.markdown('**전체 온도 편차 판정 (신규 입력 대상)**')
-        for col,status in zip(st.columns(4),statuses):
-            col.metric(status,totals[status])
     st.markdown(f'**완성 보고서 ({len(results)}개)**')
     for i,(name,data,table,count,stats) in enumerate(results):
         counts = count_status(stats['assessment'])
         with st.container(border=True):
             st.text(name)
-            st.caption(f"신규 입력 {count}개소 · 삽입 사진 {stats['visible']+stats['infrared']}장")
-            st.markdown(f"정상 {counts['정상']} · :orange[요주의 {counts['요주의']}] · :red[부적합 {counts['부적합']}] · 판정 불가 {counts['판정 불가']}")
+            a,b,c = st.columns(3)
+            a.metric('신규 입력', f'{count}개소')
+            b.metric('삽입 사진', f"{stats['visible']+stats['infrared']}장")
+            c.metric('매칭 누락', '0건')
+            st.divider()
+            st.markdown(' · '.join(f'{STATUS_DOTS[status]} {status} **{counts[status]}**' for status in statuses))
             if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
                 st.caption(f"⚠ 원본 데이터 누락: 실물 {count-stats['visible']}장 · 열화상 {count-stats['infrared']}장 · 온도 {stats['temp_missing']}개")
             with st.expander(f'보고서 {i+1} 상세 결과 보기',expanded=False):
@@ -202,19 +195,11 @@ if results:
                 st.caption(stats.get('format',''))
                 st.markdown('**🌡️ 온도 편차 판정 결과 (신규 입력 대상)**')
                 assessment = stats['assessment']
-                for col,status in zip(st.columns(4),statuses):
-                    col.metric(status, counts[status])
-                if counts['부적합']:
-                    st.error(f"부적합 {counts['부적합']}개소 · 온도 편차 10℃ 이상")
-                if counts['요주의']:
-                    st.warning(f"요주의 {counts['요주의']}개소 · 온도 편차 5℃ 이상 10℃ 미만")
-                if counts['판정 불가']:
-                    st.info(f"판정 불가 {counts['판정 불가']}개소 · 유효 온도값 2개 미만")
                 abnormal = [row for row in assessment if row['판정'] != '정상']
                 if abnormal:
                     temperature_columns = ('최저(℃)', '최고(℃)', '편차(℃)')
                     display_rows = [
-                        {key: (f'{value:.2f}' if key in temperature_columns and value != '-' else value)
+                        {key: (f'{STATUS_DOTS[value]} {value}' if key == '판정' else f'{value:.2f}' if key in temperature_columns and value != '-' else value)
                          for key, value in row.items()}
                         for row in abnormal
                     ]
@@ -238,11 +223,11 @@ if st.button('초기화',disabled=running):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.5 기능 안내
+# V1.3.6 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.5 주요 기능**')
+st.markdown('**📋 V1.3.6 주요 기능**')
 for feature in [
-    '전체 보고서 합산 요약 및 보고서별 접이식 상세 카드',
+    '보고서별 접이식 상세 카드 및 신호등 판정 표시',
     '실시간 진행률 및 작업 단계 체크리스트, 결과 요약 카드',
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
@@ -260,4 +245,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.5')
+st.caption('Thermal Report Automation · Version 1.3.6')
