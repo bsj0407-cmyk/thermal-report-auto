@@ -238,7 +238,7 @@ if summary:
         if 'format' in summary:
             a,b,c=st.columns(3)
             a.markdown('**장비 유형**'); a.write(summary['format'])
-            b.metric('촬영일',summary['date'])
+            b.metric('촬영일', re.sub(r'^(\d{4})(\d{2})(\d{2})$', r'\1.\2.\3', str(summary['date'])))
             c.metric('원본 사진 번호',summary['count'])
         st.divider()
         if errors:
