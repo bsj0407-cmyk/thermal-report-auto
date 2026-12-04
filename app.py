@@ -42,7 +42,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.8')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.9')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 def start_job():
@@ -194,19 +194,16 @@ if results:
         with st.container(border=True):
             st.text(name)
             a,b,c = st.columns(3)
-            a.metric('신규 입력', f'{count}개소')
-            b.metric('삽입 사진', f"{stats['visible']+stats['infrared']}장")
-            c.metric('매칭 누락', '0건')
+            a.metric('입력 개수', f'{count}개소')
+            b.metric('열화상/실물 사진', f"{stats['visible']+stats['infrared']}장")
+            c.metric('확인 필요', f"{counts['요주의']+counts['부적합']}건")
             st.divider()
             st.markdown(' · '.join(f'{STATUS_DOTS[status]} {status} **{counts[status]}**' for status in statuses))
             if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
                 st.caption(f"⚠ 원본 데이터 누락: 실물 {count-stats['visible']}장 · 열화상 {count-stats['infrared']}장 · 온도 {stats['temp_missing']}개")
             with st.expander(f'보고서 {i+1} 상세 결과 보기',expanded=False):
-                st.caption(f"전체 검사 위치 {stats['total']}개소 · 기존 유지 {stats['preserved']}개소 · 신규 입력 {count}개소")
-                st.caption(f"실물 사진 {stats['visible']}장 · 열화상 사진 {stats['infrared']}장")
                 if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
                     st.warning(f"원본 데이터 없음: 실물 {count-stats['visible']}장 · 열화상 {count-stats['infrared']}장 · 온도 {stats['temp_missing']}개 (누락 안내)")
-                st.caption(stats.get('format',''))
                 st.markdown('**🌡️ 온도 편차 판정 결과 (신규 입력 대상)**')
                 assessment = stats['assessment']
                 abnormal = [row for row in assessment if row['판정'] != '적합']
@@ -218,7 +215,8 @@ if results:
                         for row in abnormal
                     ]
                     st.table(display_rows)
-                st.caption('유효한 SP1~3 / P0~2 / Sp1~3의 최고−최저 온도 기준 · 기타 측정 지점 제외')
+                st.caption('최고−최저 온도 기준 · 기타 측정 지점 제외')
+                st.caption('기타사항에 특이사항 입력 필요')
                 if stats.get('extras'):
                     st.markdown('**기타 측정 지점 참고사항**')
                     st.table(stats['extras'])
@@ -238,9 +236,9 @@ if st.button('초기화',disabled=running):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.8 기능 안내
+# V1.3.9 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.8 주요 기능**')
+st.markdown('**📋 V1.3.9 주요 기능**')
 for feature in [
     '보고서별 접이식 상세 카드 및 신호등 판정 표시',
     '실시간 진행률 및 작업 단계 체크리스트 (완료·오류 후에도 유지), 결과 요약 카드',
@@ -255,9 +253,9 @@ for feature in [
     '기존 병합 셀, 행 높이, 열 너비 및 인쇄 설정 보존',
     '전체 엑셀 파일 내부·파일 간 중복 및 사진 누락 검사',
     '실제 적용 사진 번호 좌우 비교표 제공',
-    '검사 위치 수, 삽입 사진 수, 매칭 누락 수 안내',
+    '입력 개수, 열화상/실물 사진 수, 확인 필요(요주의 + 부적합) 안내',
     '엑셀 다중 작업 및 ZIP 일괄 다운로드',
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.8')
+st.caption('Thermal Report Automation · Version 1.3.9')
