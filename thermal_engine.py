@@ -298,10 +298,15 @@ def inspect_excel(data,entries):
                 try:
                     n=int(v); assert float(v)==n and n>0 and not isinstance(v,bool)
                 except (ValueError,TypeError,AssertionError,OverflowError): errors.append(f'{c.coordinate}: 사진 번호 없음/오류'); continue
+                invalid = False
                 for j in range(3):
-                    if str(ws.cell(r+19+j,col+1).value).strip().upper() not in (f'SP{j+1}',f'P{j}'): raise ValueError(f'온도 입력 위치 불일치: {c.coordinate}')
-                slots.append((r,col,n))
-        if errors: raise ValueError(' / '.join(errors))
+                    point = ws.cell(r+19+j,col+1)
+                    if str(point.value).strip().upper() not in (f'SP{j+1}',f'P{j}'):
+                        current = '공란' if point.value is None or not str(point.value).strip() else repr(point.value)
+                        errors.append(f'온도 측정 지점 명칭 불일치 · 사진 번호 {n} · 검사 위치 {c.coordinate} · 오류 셀 {point.coordinate} · 현재 입력값 {current} · 허용 명칭 SP{j+1} / P{j} / Sp{j+1}')
+                        invalid = True
+                if not invalid: slots.append((r,col,n))
+        if errors: raise ValueError('\n'.join(errors))
         if not slots: raise ValueError('입력할 사진 번호가 없습니다.')
         missing=sorted({n for _,_,n in slots if n not in entries})
         dup=sorted(n for n,k in Counter(n for _,_,n in slots).items() if k>1)

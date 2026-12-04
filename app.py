@@ -28,7 +28,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.2')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.3')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 def start_job():
@@ -126,7 +126,8 @@ if summary:
             labels=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
             st.markdown(f':red[**{labels[min(summary["stage"],4)]} 실패 · 오류 {len(errors)}건**]')
             st.write('전체 작업을 중단했습니다.')
-            for error in errors: st.text(error)
+            for error in errors:
+                for line in error.splitlines(): st.write(line)
         else:
             st.write(f"전체 검증 완료 · 엑셀 {len(st.session_state.get('results',[]))}개 · 파일 내부 중복 0건 · 파일 간 중복 0건 · 삽입 실패 0건")
 for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',[])):
@@ -175,9 +176,9 @@ if st.button('초기화',disabled=running):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.2 기능 안내
+# V1.3.3 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.2 주요 기능**')
+st.markdown('**📋 V1.3.3 주요 기능**')
 for feature in [
     '실시간 진행률 및 작업 단계 체크리스트, 결과 요약 카드',
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
@@ -196,4 +197,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.2')
+st.caption('Thermal Report Automation · Version 1.3.3')
