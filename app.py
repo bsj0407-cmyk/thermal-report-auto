@@ -310,7 +310,6 @@ if results:
     st.download_button(f'전체 ZIP 다운로드 ({len(results)}개 파일)',buf.getvalue(),'thermal_reports.zip',mime='application/zip')
 # V1.4.1 기능 안내
 st.divider()
-st.markdown('**📋 V1.4.1 주요 기능**')
 feature_groups = [('🛡️ 원본 등록 및 검증',
   ['Word / PDF 원본 최대 2개 등록 및 통합 처리',
    '장비 1·2 Word 및 장비 3 FLIR T540 PDF 자동 판별',
@@ -341,15 +340,46 @@ feature_groups = [('🛡️ 원본 등록 및 검증',
    '입력 개수, 열화상/실물 사진 수, 확인 필요(요주의 + 부적합) 안내',
    '실제 적용 사진 번호 좌우 비교표 제공']),
  ('📥 다운로드 및 초기화', ['엑셀 다중 작업 및 개별·ZIP 일괄 다운로드', '초기화 버튼으로 업로드 파일 및 작업 결과 지우기'])]
-st.caption(f'총 {sum(len(items) for _, items in feature_groups)}개 기능')
-# Native expanders preserve the existing Streamlit interface.
+# Self-contained feature cards: native HTML disclosure, no app rerun on click.
+from html import escape
+feature_icons = [
+    '<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>',
+    '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+    '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0Z"/><path d="M12 9v8"/>',
+    '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/>',
+    '<path d="m3 6 2 2 4-4m-6 12 2 2 4-4M12 6h9M12 16h9"/>',
+    '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+]
+feature_cards = []
+for (group_title, items), icon_path in zip(feature_groups, feature_icons):
+    label = escape(group_title.split(' ', 1)[1])
+    rows = ''.join(f'<li><span class="tf-check">✓</span><span>{escape(item)}</span></li>' for item in items)
+    feature_cards.append(f'<details class="tf-card"><summary><svg class="tf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{icon_path}</svg><span class="tf-label">{label}</span><span class="tf-count">{len(items)}개</span><svg class="tf-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m6 9 6 6 6-6"/></svg></summary><ul>{rows}</ul></details>')
+# Streamlit HTML sanitization permits native details/summary; no JavaScript needed.
 if 'features_expand_all' not in st.session_state:
     st.session_state.features_expand_all = False
 if st.button('전체 접기' if st.session_state.features_expand_all else '전체 펼치기', key='features_toggle_all'):
     st.session_state.features_expand_all = not st.session_state.features_expand_all
     st.rerun()
-for group_title, items in feature_groups:
-    with st.expander(f'{group_title} · {len(items)}개', expanded=st.session_state.features_expand_all):
-        for feature in items:
-            st.markdown('✓ ' + feature.replace('적   합', '적&nbsp;&nbsp;&nbsp;합'), unsafe_allow_html=True)
+feature_html = ''.join(feature_cards)
+if st.session_state.features_expand_all:
+    feature_html = feature_html.replace('<details class="tf-card">', '<details class="tf-card" open>')
+st.markdown("""<style>
+.tf-panel {background:#f3f6fa;border:1px solid #d1dbe5;border-radius:16px;padding:18px;}
+.tf-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;color:#172d49;font-weight:700;font-size:17px;}
+.tf-heading small,.tf-count {color:#64748b;font-size:12px;font-weight:400;white-space:nowrap;}
+.tf-card {background:white;border:1px solid #d1dbe5;border-radius:10px;margin:0 0 10px;overflow:hidden;}
+.tf-card:last-child {margin-bottom:0;}
+.tf-card summary {display:flex;align-items:center;gap:12px;padding:15px 16px;cursor:pointer;list-style:none;color:#172d49;}
+.tf-card summary::-webkit-details-marker {display:none;}
+.tf-card summary::marker {content:'';}
+.tf-icon,.tf-chevron {width:20px;height:20px;flex-shrink:0;color:#275a98;}
+.tf-chevron {width:17px;height:17px;color:#64748b;}
+.tf-card[open] .tf-chevron {transform:rotate(180deg);}
+.tf-label {flex:1;font-size:14px;font-weight:600;}
+.tf-card ul {list-style:none;margin:0;padding:14px 16px;border-top:1px solid #dce3ed;}
+.tf-card li {display:flex;gap:10px;align-items:baseline;margin:0 0 10px;color:#35465e;font-size:14px;white-space:pre-wrap;}
+.tf-card li:last-child {margin-bottom:0;}
+.tf-check {color:#218454;flex-shrink:0;}
+</style>""" + '<div class="tf-panel"><div class="tf-heading"><span>📋 V1.4.1 주요 기능</span><small>총 26개 기능</small></div>' + feature_html + '</div>', unsafe_allow_html=True)
 st.caption('Thermal Report Automation · Version 1.4.1')
