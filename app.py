@@ -6,6 +6,29 @@ import re
 from thermal_engine import extract_report, inspect_batch, make_excel
 from decimal import Decimal
 
+# Convert the V1.3.3 validation messages into a readable table.
+_POINT_ERROR = re.compile(
+    r"온도 측정 지점 명칭 불일치 · 사진 번호 (\d+) · 검사 위치 ([A-Z]+\d+) · 오류 셀 ([A-Z]+\d+) · 현재 입력값 (.*?) · 허용 명칭 (SP\d+) / (P\d+) / (Sp\d+)$"
+)
+
+def group_validation_errors(errors, format_name):
+    groups = {}
+    for error in errors:
+        filename = '기타 오류'
+        for line in error.splitlines():
+            prefix = re.match(r'^\[\d+\] (.*?\.xlsx):\s*(.*)$', line, re.I)
+            if prefix:
+                filename, line = prefix.groups()
+            group = groups.setdefault(filename, {'rows': [], 'other': []})
+            match = _POINT_ERROR.fullmatch(line)
+            if not match:
+                group['other'].append(line)
+                continue
+            number, location, cell, current, sp, p, mixed = match.groups()
+            expected = p if format_name.startswith('장비 2') else mixed if format_name.startswith('장비 3') else sp if format_name.startswith('장비 1') else f'{sp} / {p} / {mixed}'
+            group['rows'].append({'사진 번호': number, '오류 셀': cell, '현재 입력값': current, '수정할 값': expected})
+    return groups
+
 def assess_temperature(values):
     points = [Decimal(str(values[k])) for k in ('sp1','sp2','sp3') if k in values and values[k] is not None and values[k] != '-']
     points = [v for v in points if v.is_finite()]
@@ -28,7 +51,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.3')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.4')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 def start_job():
@@ -124,10 +147,24 @@ if summary:
         st.divider()
         if errors:
             labels=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
-            st.markdown(f':red[**{labels[min(summary["stage"],4)]} 실패 · 오류 {len(errors)}건**]')
+            groups = group_validation_errors(errors, summary.get('format', ''))
+            cell_count = sum(len(group['rows']) for group in groups.values())
+            file_count = sum(name != '기타 오류' for name in groups)
+            st.markdown(f':red[**{labels[min(summary["stage"],4)]} 실패**]')
+            details = [f'오류 파일 {file_count}개'] if file_count else []
+            if cell_count: details.append(f'수정 필요 셀 {cell_count}개')
+            other_count = sum(len(group['other']) for group in groups.values())
+            if other_count: details.append(f'기타 오류 {other_count}건')
+            st.caption(' · '.join(details))
             st.write('전체 작업을 중단했습니다.')
-            for error in errors:
-                for line in error.splitlines(): st.write(line)
+            for name, group in groups.items():
+                st.text(name)
+                if group['rows']:
+                    st.caption('온도 측정 지점 명칭 불일치')
+                    st.dataframe(group['rows'], hide_index=True, use_container_width=True,
+                                 column_config={key: st.column_config.TextColumn(key) for key in ('사진 번호','오류 셀','현재 입력값','수정할 값')})
+                for line in group['other']: st.text(line)
+            if cell_count: st.caption('위 셀의 측정 지점 명칭을 수정한 후 다시 업로드해 주세요.')
         else:
             st.write(f"전체 검증 완료 · 엑셀 {len(st.session_state.get('results',[]))}개 · 파일 내부 중복 0건 · 파일 간 중복 0건 · 삽입 실패 0건")
 for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',[])):
@@ -176,9 +213,9 @@ if st.button('초기화',disabled=running):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.3 기능 안내
+# V1.3.4 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.3 주요 기능**')
+st.markdown('**📋 V1.3.4 주요 기능**')
 for feature in [
     '실시간 진행률 및 작업 단계 체크리스트, 결과 요약 카드',
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
@@ -197,4 +234,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.3')
+st.caption('Thermal Report Automation · Version 1.3.4')
