@@ -37,7 +37,7 @@ st.markdown("""
 [data-testid="stToolbar"], [data-testid="stToolbarActions"], [data-testid="stMainMenu"], #MainMenu {display:none!important;}
 .stApp {background:#f3f6fa;color:#172d49;}
 [data-testid="stHeader"] {background:#f3f6fa;}
-.block-container {max-width:900px;padding-top:2.5rem;padding-bottom:2rem;}
+.block-container {max-width:900px;padding-top:4.5rem;padding-bottom:2rem;}
 .thermal-header {background:#172d49;color:white;border-radius:14px;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;}
 .thermal-header strong {font-size:15px;letter-spacing:.06em;}
 .thermal-version {font-size:12px;color:#dce6f4;white-space:nowrap;}
