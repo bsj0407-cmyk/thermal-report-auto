@@ -311,24 +311,45 @@ if results:
 # V1.4.1 기능 안내
 st.divider()
 st.markdown('**📋 V1.4.1 주요 기능**')
-for feature in [
-    '보고서별 접이식 상세 카드 및 신호등 판정 표시',
-    '실시간 진행률 및 작업 단계 체크리스트 (완료·오류 후에도 유지), 결과 요약 카드',
-    '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
-    '실물사진 바로 위 숫자로 사진 자동 매칭',
-    '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
-    '동일 장비 및 동일 촬영 날짜의 원본 최대 2개 통합 처리',
-    '장비 1·2 Word 및 장비 3 FLIR T540 PDF 자동 판별',
-    '장비별 측정 지점 명칭 및 온도 자동 입력 (SP1~3 / P0~2 / Sp1~3, 온도 누락 시 -)',
-    '온도 편차 자동 판정 (5℃ 이상 요주의, 10℃ 이상 부적합, 유효 온도 2개 미만 적합)',
-    '기타 측정 지점 결과 화면 참고사항 표시 (장비 2·3)',
-    '원본 사진 또는 온도값이 없어도 존재하는 데이터만 자동 입력',
-    '기존 병합 셀, 행 높이, 열 너비 및 인쇄 설정 보존',
-    '전체 엑셀 파일 내부·파일 간 중복 및 사진 누락 검사',
-    '실제 적용 사진 번호 좌우 비교표 제공',
-    '입력 개수, 열화상/실물 사진 수, 확인 필요(요주의 + 부적합) 안내',
-    '엑셀 다중 작업 및 ZIP 일괄 다운로드',
-    '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
-]:
-    st.caption('✓ ' + feature)
+feature_groups = [('🛡️ 원본 등록 및 검증',
+  ['Word / PDF 원본 최대 2개 등록 및 통합 처리',
+   '장비 1·2 Word 및 장비 3 FLIR T540 PDF 자동 판별',
+   '원본 내부 촬영일 자동 추출 및 동일 장비·동일 촬영일 검증',
+   '원본 및 엑셀 파일 내·파일 간 사진 번호 중복 및 매칭 누락 검사',
+   '장비별 측정 지점 명칭 검증 및 오류 위치 상세 안내']),
+ ('🖼️ 사진 및 온도 자동 입력',
+  ['실물사진 상단의 사진 번호를 기준으로 자동 매칭',
+   '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
+   '장비 2번 온도막대바 생략 적용',
+   '장비별 측정 지점 온도 자동 입력 (SP1~3 / P0~2 / Sp1~3, 온도 누락 시 -)',
+   '원본 사진 또는 온도값 누락 시 존재하는 데이터만 자동 입력']),
+ ('🌡️ 온도 편차 판정',
+  ['온도 편차 자동 판정 (5℃ 미만 적합, 5℃ 이상~10℃ 미만 요주의, 10℃ 이상 부적합)',
+   '유효 온도값 2개 미만 시 적합 처리 및 원본데이터 온도 누락시 안내',
+   '엑셀 판정 결과 자동 입력 (적   합 / 요 주 의 / 부 적 합)',
+   '요주의 및 부적합 판정 결과 빨간색 글씨 자동 적용',
+   '기타 측정 지점 결과 화면 참고사항 표시 (장비 2·3)']),
+ ('📊 보고서 보존 및 부분 수정',
+  ['기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
+   '부분 수정 시 기존 입력 사진 및 데이터 보존',
+   '기존 셀 서식, 수식, 병합 셀, 행 높이, 열 너비 및 페이지·인쇄 설정 보존']),
+ ('📋 작업 진행 및 결과 확인',
+  ['기업형 카드 디자인 및 단계별 작업 상태 표시',
+   '실시간 진행률 및 작업 단계 체크리스트 (완료·오류 후에도 유지)',
+   '작업 결과 요약 카드 및 오류 발생 시 상세 원인 안내',
+   '보고서별 접이식 상세 카드 및 신호등 판정 표시',
+   '입력 개수, 열화상/실물 사진 수, 확인 필요(요주의 + 부적합) 안내',
+   '실제 적용 사진 번호 좌우 비교표 제공']),
+ ('📥 다운로드 및 초기화', ['엑셀 다중 작업 및 개별·ZIP 일괄 다운로드', '초기화 버튼으로 업로드 파일 및 작업 결과 지우기'])]
+st.caption(f'총 {sum(len(items) for _, items in feature_groups)}개 기능')
+# Native expanders preserve the existing Streamlit interface.
+if 'features_expand_all' not in st.session_state:
+    st.session_state.features_expand_all = False
+if st.button('전체 접기' if st.session_state.features_expand_all else '전체 펼치기', key='features_toggle_all'):
+    st.session_state.features_expand_all = not st.session_state.features_expand_all
+    st.rerun()
+for group_title, items in feature_groups:
+    with st.expander(f'{group_title} · {len(items)}개', expanded=st.session_state.features_expand_all):
+        for feature in items:
+            st.markdown('✓ ' + feature.replace('적   합', '적&nbsp;&nbsp;&nbsp;합'), unsafe_allow_html=True)
 st.caption('Thermal Report Automation · Version 1.4.1')
