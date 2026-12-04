@@ -28,6 +28,39 @@ def group_validation_errors(errors, format_name):
             group['rows'].append({'사진 번호': number, '오류 셀': cell, '현재 입력값': current, '수정할 값': expected})
     return groups
 
+def extract_originals(originals, update):
+    if not 1 <= len(originals) <= 2:
+        raise ValueError('원본 파일은 1개 또는 2개만 등록 가능합니다.')
+    merged = None
+    date = None
+    first_name = None
+    total_files = len(originals)
+    for i, source in enumerate(originals):
+        def pdf_progress(done, total):
+            update(5+45*(i+done/max(total,1))/total_files,
+                   f'원본 {i+1}/{total_files} · {source.name} · PDF {done}/{total}페이지 완료')
+        update(5+45*i/total_files, f'원본 {i+1}/{total_files} · {source.name} · 사진 및 온도 추출 중…')
+        try:
+            current, current_date = extract_report(source.getvalue(), progress=pdf_progress)
+        except Exception as exc:
+            raise ValueError(f'{source.name}: {exc}') from exc
+        if not current or not current_date or not current.format_name:
+            raise ValueError(f'{source.name}: 장비 또는 촬영 날짜 확인 불가')
+        if merged is None:
+            merged, date, first_name = current, current_date, source.name
+        else:
+            if current.format_name != merged.format_name:
+                raise ValueError(f'원본 장비 불일치: {first_name} ({merged.format_name}) / {source.name} ({current.format_name})')
+            if current_date != date:
+                raise ValueError(f'원본 촬영 날짜 불일치: {first_name} ({date}) / {source.name} ({current_date})')
+            duplicates = sorted(merged.keys() & current.keys())
+            if duplicates:
+                raise ValueError(f'원본 간 사진 번호 중복: {first_name} / {source.name} · {", ".join(map(str,duplicates))}')
+            merged.update(current)
+            merged.extras.update(current.extras)
+        update(5+45*(i+1)/total_files, f'원본 {i+1}/{total_files} 추출 및 검증 완료')
+    return merged, date
+
 STATUS_DOTS = {'적합': '🟢', '요주의': '🟡', '부적합': '🔴'}
 
 st.set_page_config(page_title='열화상 보고서 자동화',page_icon='🌡️',layout='centered')
@@ -60,7 +93,7 @@ st.markdown("""
 [data-testid="stAlert"] {border-radius:10px;}
 @media(max-width:600px){.block-container{padding-left:1rem;padding-right:1rem}.thermal-header{padding:15px}.thermal-header strong{font-size:12px}.thermal-step{font-size:11px}}
 </style>
-<div class="thermal-header"><strong>🌡️ THERMAL REPORT SYSTEM</strong><span class="thermal-version">V1.4.0</span></div>
+<div class="thermal-header"><strong>🌡️ THERMAL REPORT SYSTEM</strong><span class="thermal-version">V1.4.1</span></div>
 <div class="thermal-title">열화상 보고서 자동화</div>
 <div class="thermal-sub">열화상 분석 및 검사 보고서 자동 작성 시스템</div>
 """, unsafe_allow_html=True)
@@ -75,8 +108,11 @@ generation=st.session_state.setdefault('upload_generation',0)
 step_area=st.empty()
 with st.container(border=True):
     st.markdown('**📄 01. 열화상 원본 등록**')
-    st.caption('Word 또는 PDF 원본 파일')
-    word=st.file_uploader('Word / PDF 원본',type=['doc','docx','pdf'],key=f'word_{generation}',disabled=running,label_visibility='collapsed')
+    st.caption('Word 또는 PDF 원본 파일 · 최대 2개 등록 가능')
+    originals=st.file_uploader('Word / PDF 원본',type=['doc','docx','pdf'],accept_multiple_files=True,key=f'word_{generation}',disabled=running,label_visibility='collapsed')
+    st.caption(f'{len(originals)} / 2개 · 동일 장비 및 동일 촬영 날짜의 원본만 등록 가능합니다.')
+    if len(originals)>2:
+        st.error('원본 파일은 최대 2개까지 등록할 수 있습니다. 초과 파일을 삭제해 주세요.')
 with st.container(border=True):
     st.markdown('**📊 02. 엑셀 보고서 등록**')
     st.caption('자동 입력할 검사 보고서 · 여러 파일 동시 등록 가능')
@@ -84,16 +120,17 @@ with st.container(border=True):
     st.caption('전체 엑셀 사진 번호 중복 및 누락 검사')
 # Clear old downloads whenever the uploaded files change.
 import hashlib
-signature=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in ([word] if word else [])+list(books or []))
+signature=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in list(originals)+list(books or []))
 if st.session_state.get('input_signature')!=signature:
     st.session_state.pop('results',None)
     st.session_state.pop('job_summary',None)
     st.session_state.pop('job_progress',None)
     st.session_state['input_signature']=signature
-current_step=2 if word and books else 1 if word else 0
+valid_originals=1<=len(originals)<=2
+current_step=2 if valid_originals and books else 1 if valid_originals else 0
 step_area.markdown('<div class="thermal-steps">'+''.join(f'<div class="thermal-step {"done" if i<current_step else "active" if i==current_step else ""}">{i+1:02d} · {label}</div>' for i,label in enumerate(('원본 등록','보고서 등록','자동화 실행')) )+'</div>',unsafe_allow_html=True)
 start_col,reset_col=st.columns([3,1])
-start_col.button('자동화 작업 진행 중…' if running else '▶ 자동화 작업 시작',type='primary',disabled=running or not(word and books),on_click=start_job,key='start_job',use_container_width=True)
+start_col.button('자동화 작업 진행 중…' if running else '▶ 자동화 작업 시작',type='primary',disabled=running or not(valid_originals and books),on_click=start_job,key='start_job',use_container_width=True)
 if reset_col.button('초기화',disabled=running,use_container_width=True):
     st.session_state.pop('job_summary',None)
     st.session_state.pop('job_progress',None)
@@ -130,14 +167,13 @@ if running:
         update(min(previous.get('percent',0),99),f'{STAGES[min(stage,4)]} 단계에서 작업 중단', 'failed')
     try:
         update(0,'원본 파일 및 장비 판별 중…')
-        raw=word.getvalue()
-        if not (raw.startswith(b'%PDF-') or raw.startswith(b'PK')):
-            raise ValueError('지원하지 않는 원본 파일 형식입니다. 구형 DOC는 DOCX로 저장하세요.')
+        if not 1<=len(originals)<=2:
+            raise ValueError('원본 파일은 1개 또는 2개만 등록 가능합니다.')
+        for source in originals:
+            if not source.getvalue().startswith((b'%PDF-', b'PK')):
+                raise ValueError(f'{source.name}: 지원하지 않는 원본 파일 형식입니다. 구형 DOC는 DOCX로 저장하세요.')
         stage=1
-        def pdf_progress(done,total):
-            update(5+45*done/max(total,1),f'PDF 사진 및 온도 추출 중 · {done}/{total}페이지 완료')
-        update(5,'원본 사진 및 온도 추출 중…')
-        entries,date=extract_report(raw,progress=pdf_progress)
+        entries,date=extract_originals(originals,update)
         meta={'format':entries.format_name,'date':date,'count':len(entries)}
         stage=2
         update(50,'원본 추출 완료 · 엑셀 검증 중…')
@@ -265,15 +301,16 @@ if results:
     with ZipFile(buf,'w',ZIP_DEFLATED) as z:
         for i,(name,data,*_) in enumerate(results): z.writestr(f'{i+1:02d}_{name}',data)
     st.download_button(f'전체 ZIP 다운로드 ({len(results)}개 파일)',buf.getvalue(),'thermal_reports.zip',mime='application/zip')
-# V1.4.0 기능 안내
+# V1.4.1 기능 안내
 st.divider()
-st.markdown('**📋 V1.4.0 주요 기능**')
+st.markdown('**📋 V1.4.1 주요 기능**')
 for feature in [
     '보고서별 접이식 상세 카드 및 신호등 판정 표시',
     '실시간 진행률 및 작업 단계 체크리스트 (완료·오류 후에도 유지), 결과 요약 카드',
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
+    '동일 장비 및 동일 촬영 날짜의 원본 최대 2개 통합 처리',
     '장비 1·2 Word 및 장비 3 FLIR T540 PDF 자동 판별',
     '장비별 측정 지점 명칭 및 온도 자동 입력 (SP1~3 / P0~2 / Sp1~3, 온도 누락 시 -)',
     '온도 편차 자동 판정 (5℃ 이상 요주의, 10℃ 이상 부적합, 유효 온도 2개 미만 적합)',
@@ -287,4 +324,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.4.0')
+st.caption('Thermal Report Automation · Version 1.4.1')
