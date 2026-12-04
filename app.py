@@ -34,17 +34,36 @@ st.set_page_config(page_title='열화상 보고서 자동화',page_icon='🌡️
 # Hide Streamlit's top-right toolbar (visual only).
 st.markdown("""
 <style>
-[data-testid="stToolbar"],
-[data-testid="stToolbarActions"],
-[data-testid="stMainMenu"],
-#MainMenu {
-    display: none !important;
-}
+[data-testid="stToolbar"], [data-testid="stToolbarActions"], [data-testid="stMainMenu"], #MainMenu {display:none!important;}
+.stApp {background:#f3f6fa;color:#172d49;}
+[data-testid="stHeader"] {background:#f3f6fa;}
+.block-container {max-width:900px;padding-top:2.5rem;padding-bottom:2rem;}
+.thermal-header {background:#172d49;color:white;border-radius:14px;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.thermal-header strong {font-size:15px;letter-spacing:.06em;}
+.thermal-version {font-size:12px;color:#dce6f4;white-space:nowrap;}
+.thermal-title {font-size:clamp(24px,4vw,34px);font-weight:750;color:#172d49;margin:14px 0 3px;}
+.thermal-sub {color:#53657b;font-size:14px;}
+.thermal-steps {display:flex;gap:8px;margin:4px 0;}
+.thermal-step {flex:1;text-align:center;padding:10px 4px;border-radius:9px;background:#e5ebf3;color:#53657b;font-size:13px;font-weight:600;}
+.thermal-step.active {background:#275a98;color:white;}
+.thermal-step.done {background:#e2f1e9;color:#216344;}
+[data-testid="stVerticalBlockBorderWrapper"], [data-testid="stVerticalBlock"]:has(> [data-testid="stFileUploader"]) {border-radius:12px;}
+[data-testid="stVerticalBlockBorderWrapper"] {background:#fff;border-color:#dce3ed;}
+[data-testid="stFileUploaderDropzone"] {background:#f8faff;border:1px dashed #a8bed8;border-radius:10px;}
+[data-testid="stFileUploaderDropzone"] button {background:white;color:#275a98;border-color:#b8c9de;}
+[data-testid="stButton"] button[kind="primary"] {background:#275a98;border-color:#275a98;color:white;min-height:46px;}
+[data-testid="stButton"] button[kind="primary"]:disabled {background:#e2e8f0;color:#64748b;border-color:#dce3ed;}
+[data-testid="stMetric"] {background:#f8faff;border:1px solid #e4eaf2;border-radius:10px;padding:12px;}
+[data-testid="stMetricValue"] {font-size:1.65rem;color:#172d49;}
+[data-testid="stExpander"] {background:white;border-radius:10px;}
+[data-testid="stDownloadButton"] button {border-color:#b8c9de;color:#275a98;background:white;}
+[data-testid="stAlert"] {border-radius:10px;}
+@media(max-width:600px){.block-container{padding-left:1rem;padding-right:1rem}.thermal-header{padding:15px}.thermal-header strong{font-size:12px}.thermal-step{font-size:11px}}
 </style>
+<div class="thermal-header"><strong>🌡️ THERMAL REPORT SYSTEM</strong><span class="thermal-version">V1.4.0</span></div>
+<div class="thermal-title">열화상 보고서 자동화</div>
+<div class="thermal-sub">열화상 분석 및 검사 보고서 자동 작성 시스템</div>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.9')
-st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
-st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 def start_job():
     st.session_state['running']=True
     st.session_state.pop('results',None)
@@ -53,9 +72,16 @@ def start_job():
 
 running=st.session_state.get('running',False)
 generation=st.session_state.setdefault('upload_generation',0)
-word=st.file_uploader('① Word / PDF 원본',type=['doc','docx','pdf'],key=f'word_{generation}',disabled=running)
-books=st.file_uploader('② 엑셀 보고서',type=['xlsx'],accept_multiple_files=True,key=f'books_{generation}',disabled=running)
-st.caption('현재 업로드된 전체 엑셀의 사진 번호 중복 및 누락을 검사합니다.')
+step_area=st.empty()
+with st.container(border=True):
+    st.markdown('**📄 01. 열화상 원본 등록**')
+    st.caption('Word 또는 PDF 원본 파일')
+    word=st.file_uploader('Word / PDF 원본',type=['doc','docx','pdf'],key=f'word_{generation}',disabled=running,label_visibility='collapsed')
+with st.container(border=True):
+    st.markdown('**📊 02. 엑셀 보고서 등록**')
+    st.caption('자동 입력할 검사 보고서 · 여러 파일 동시 등록 가능')
+    books=st.file_uploader('엑셀 보고서',type=['xlsx'],accept_multiple_files=True,key=f'books_{generation}',disabled=running,label_visibility='collapsed')
+    st.caption('전체 엑셀 사진 번호 중복 및 누락 검사')
 # Clear old downloads whenever the uploaded files change.
 import hashlib
 signature=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in ([word] if word else [])+list(books or []))
@@ -64,7 +90,18 @@ if st.session_state.get('input_signature')!=signature:
     st.session_state.pop('job_summary',None)
     st.session_state.pop('job_progress',None)
     st.session_state['input_signature']=signature
-st.button('③ 자동화 작업 진행 중…' if running else '③ 자동화 작업 시작',type='primary',disabled=running or not(word and books),on_click=start_job,key='start_job')
+current_step=2 if word and books else 1 if word else 0
+step_area.markdown('<div class="thermal-steps">'+''.join(f'<div class="thermal-step {"done" if i<current_step else "active" if i==current_step else ""}">{i+1:02d} · {label}</div>' for i,label in enumerate(('원본 등록','보고서 등록','자동화 실행')) )+'</div>',unsafe_allow_html=True)
+start_col,reset_col=st.columns([3,1])
+start_col.button('자동화 작업 진행 중…' if running else '▶ 자동화 작업 시작',type='primary',disabled=running or not(word and books),on_click=start_job,key='start_job',use_container_width=True)
+if reset_col.button('초기화',disabled=running,use_container_width=True):
+    st.session_state.pop('job_summary',None)
+    st.session_state.pop('job_progress',None)
+    st.session_state.pop('results',None)
+    st.session_state.pop('input_signature',None)
+    st.session_state['upload_generation']=generation+1
+    st.rerun()
+st.info('🔒 정보보안 안내\n\n본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 STAGES=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
 
 def render_progress(container, snapshot):
@@ -228,17 +265,9 @@ if results:
     with ZipFile(buf,'w',ZIP_DEFLATED) as z:
         for i,(name,data,*_) in enumerate(results): z.writestr(f'{i+1:02d}_{name}',data)
     st.download_button(f'전체 ZIP 다운로드 ({len(results)}개 파일)',buf.getvalue(),'thermal_reports.zip',mime='application/zip')
-if st.button('초기화',disabled=running):
-    st.session_state.pop('job_summary',None)
-    st.session_state.pop('job_progress',None)
-    st.session_state.pop('results',None)
-    st.session_state.pop('input_signature',None)
-    st.session_state['upload_generation']=generation+1
-    st.rerun()
-
-# V1.3.9 기능 안내
+# V1.4.0 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.9 주요 기능**')
+st.markdown('**📋 V1.4.0 주요 기능**')
 for feature in [
     '보고서별 접이식 상세 카드 및 신호등 판정 표시',
     '실시간 진행률 및 작업 단계 체크리스트 (완료·오류 후에도 유지), 결과 요약 카드',
@@ -258,4 +287,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.9')
+st.caption('Thermal Report Automation · Version 1.4.0')
