@@ -2,6 +2,8 @@
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from collections import Counter
+from decimal import Decimal
+from copy import deepcopy
 import re, posixpath, math
 from lxml import etree as E
 from openpyxl import load_workbook
@@ -281,6 +283,20 @@ def drawing_regions(data):
         regions.append((r,rr,c,cc))
     return regions
 
+def assess_temperature(values):
+    points = [Decimal(str(values[k])) for k in ('sp1','sp2','sp3') if k in values and values[k] is not None and values[k] != '-']
+    points = [v for v in points if v.is_finite()]
+    if len(points) < 2:
+        return (float(min(points)) if points else '-', float(max(points)) if points else '-', '-', '적합')
+    low, high = min(points), max(points)
+    delta = high - low
+    status = '부적합' if delta >= 10 else '요주의' if delta >= 5 else '적합'
+    return float(low), float(high), float(delta), status
+
+def judgment(values):
+    status = assess_temperature(values)[3]
+    return {'적합': ('적   합','FF000000'), '요주의': ('요 주 의','FFFF0000'), '부적합': ('부 적 합','FFFF0000')}[status]
+
 def inspect_excel(data,entries):
     wb=load_workbook(BytesIO(data),read_only=False,data_only=False)
     try:
@@ -305,6 +321,11 @@ def inspect_excel(data,entries):
                         current = '공란' if point.value is None or not str(point.value).strip() else repr(point.value)
                         errors.append(f'온도 측정 지점 명칭 불일치 · 사진 번호 {n} · 검사 위치 {c.coordinate} · 오류 셀 {point.coordinate} · 현재 입력값 {current} · 허용 명칭 SP{j+1} / P{j} / Sp{j+1}')
                         invalid = True
+                label = ws.cell(r+26,col-3)
+                target = ws.cell(r+26,col+3)
+                if re.sub(r'\s','',str(label.value)) != '판정' or target.__class__.__name__ == 'MergedCell':
+                    errors.append(f'{c.coordinate}: 판정 양식 확인 필요 ({label.coordinate}, {target.coordinate})')
+                    invalid = True
                 if not invalid: slots.append((r,col,n))
         if errors: raise ValueError('\n'.join(errors))
         if not slots: raise ValueError('입력할 사진 번호가 없습니다.')
@@ -329,6 +350,21 @@ def make_excel(data,entries,allow_duplicates=False,progress=None):
         if isinstance(v,str):
             target.set('t','inlineStr'); E.SubElement(E.SubElement(target,q(S,'is')),q(S,'t')).text=v
         elif v is not None: E.SubElement(target,q(S,'v')).text=str(v)
+    styles=xml(files['xl/styles.xml'])
+    fonts=styles.find(q(S,'fonts')); xfs=styles.find(q(S,'cellXfs')); style_cache={}
+    def set_judgment(r,c,values):
+        value,color=judgment(values)
+        addr=f'{get_column_letter(c)}{r}'; target=cells.get(addr)
+        if target is None: raise ValueError(f'판정 셀 없음: {addr}')
+        old=int(target.get('s','0')); key=(old,color)
+        if key not in style_cache:
+            xf=deepcopy(xfs[old]); font=deepcopy(fonts[int(xf.get('fontId','0'))])
+            node=font.find(q(S,'color'))
+            if node is None: node=E.SubElement(font,q(S,'color'))
+            node.attrib.clear(); node.set('rgb',color)
+            xf.set('fontId',str(len(fonts))); xf.set('applyFont','1'); fonts.append(font)
+            style_cache[key]=len(xfs); xfs.append(xf)
+        target.set('s',str(style_cache[key])); setcell(r,c,value)
     labels={'장비 2 (P0·P1·P2)':('P0','P1','P2'), '장비 3 (Sp1·Sp2·Sp3)':('Sp1','Sp2','Sp3')}.get(getattr(entries,'format_name',''),('SP1','SP2','SP3'))
     oldpath,oldrp,oldrid=drawing_parts(files)
     drawing=xml(files[oldpath]) if oldpath else E.Element(q(P,'wsDr'),nsmap={'xdr':P,'a':A,'r':R})
@@ -340,6 +376,7 @@ def make_excel(data,entries,allow_duplicates=False,progress=None):
         setcell(r,c,None)
         for j in range(3): setcell(r+19+j,c+1,labels[j])
         for j,k in enumerate(('sp1','sp2','sp3')): setcell(r+19+j,c+7,entries[n][2].get(k,'-'))
+        set_judgment(r+26,c+3,entries[n][2])
         for top,idx,kind in ((r,1,'visible'),(r+9,0,'infrared')):
             if entries[n][idx] is None: continue
             i=1
@@ -371,6 +408,7 @@ def make_excel(data,entries,allow_duplicates=False,progress=None):
         types=xml(files['[Content_Types].xml'])
         if not any(x.get('Extension')=='jpg' for x in types): E.SubElement(types,q(CT,'Default'),Extension='jpg',ContentType='image/jpeg')
         E.SubElement(types,q(CT,'Override'),PartName='/xl/drawings/drawing1.xml',ContentType='application/vnd.openxmlformats-officedocument.drawing+xml'); files['[Content_Types].xml']=dump(types)
+    fonts.set('count',str(len(fonts))); xfs.set('count',str(len(xfs))); files['xl/styles.xml']=dump(styles)
     files[path]=dump(sheet)
     # Force recalculation of existing temperature difference formulas on opening.
     wp='xl/workbook.xml'; wr=xml(files[wp]); calc=wr.find(q(S,'calcPr'))
@@ -395,6 +433,8 @@ def make_excel(data,entries,allow_duplicates=False,progress=None):
             if image._data()!=expected.pop(key): raise ValueError(f'사진 위치 또는 내용 검증 실패: {key}')
         if expected: raise ValueError('사진 삽입 누락')
         for r,c,n in slots:
+            value,color=judgment(entries[n][2]); cell=ws.cell(r+26,c+3)
+            if cell.value!=value or cell.font.color is None or cell.font.color.type!='rgb' or cell.font.color.rgb!=color: raise ValueError(f'판정 검증 실패: {cell.coordinate}')
             for j,k in enumerate(('sp1','sp2','sp3')):
                 if ws.cell(r+19+j,c+1).value!=(labels[j]): raise ValueError('측정 지점 명칭 검증 실패')
                 if ws.cell(r+19+j,c+7).value!=entries[n][2].get(k,'-'): raise ValueError('온도 검증 실패')
