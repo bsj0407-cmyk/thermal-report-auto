@@ -204,7 +204,7 @@ if results:
             with st.expander(f'보고서 {i+1} 상세 결과 보기',expanded=False):
                 if stats['visible']<count or stats['infrared']<count or stats['temp_missing']:
                     st.warning(f"원본 데이터 없음: 실물 {count-stats['visible']}장 · 열화상 {count-stats['infrared']}장 · 온도 {stats['temp_missing']}개 (누락 안내)")
-                st.markdown('**🌡️ 온도 편차 판정 결과 (신규 입력 대상)**')
+                st.markdown('**🌡️ 온도 편차 판정 결과**')
                 assessment = stats['assessment']
                 abnormal = [row for row in assessment if row['판정'] != '적합']
                 if abnormal:
@@ -216,7 +216,7 @@ if results:
                     ]
                     st.table(display_rows)
                 st.caption('최고−최저 온도 기준 · 기타 측정 지점 제외')
-                st.caption('기타사항에 특이사항 입력 필요')
+                st.caption('기타사항 기입 및 전체 검토 필요')
                 if stats.get('extras'):
                     st.markdown('**기타 측정 지점 참고사항**')
                     st.table(stats['extras'])
