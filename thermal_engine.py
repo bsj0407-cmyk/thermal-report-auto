@@ -165,20 +165,21 @@ def _extract_is2(z,root):
     if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
     return entries,dates.pop()
 
-def extract_report(data):
+def extract_report(data, progress=None):
     """Dispatch by actual file signature, not the filename."""
     if data.startswith(b'%PDF-'):
-        return extract_pdf(data)
+        return extract_pdf(data, progress=progress)
     return extract_word(data)
 
 
-def extract_pdf(data):
+def extract_pdf(data, progress=None):
     import pymupdf as fitz
     from datetime import date as calendar_date
     entries=ReportEntries(format_name='장비 3 (Sp1·Sp2·Sp3)')
     dates=set()
     with fitz.open(stream=data, filetype='pdf') as doc:
         if doc.needs_pass: raise ValueError('암호화된 PDF는 지원하지 않습니다.')
+        if progress: progress(0, len(doc))
         for page in doc:
             p=page.number+1
             if page.rotation or abs(page.rect.width-595.276)>2 or abs(page.rect.height-841.89)>2:
@@ -243,6 +244,7 @@ def extract_pdf(data):
                 else:
                     photos.append(page.get_pixmap(matrix=fitz.Matrix(3,3),clip=clip,alpha=False).tobytes('png'))
             entries[n]=(*photos,vals)
+            if progress: progress(p, len(doc))
     if not entries or len(dates)!=1: raise ValueError('사진이 없거나 촬영 날짜가 여러 개입니다.')
     return entries,dates.pop()
 
@@ -305,7 +307,8 @@ def inspect_excel(data,entries):
         dup=sorted(n for n,k in Counter(n for _,_,n in slots).items() if k>1)
         return SlotList(slots,total),missing,dup
     finally: wb.close()
-def make_excel(data,entries,allow_duplicates=False):
+def make_excel(data,entries,allow_duplicates=False,progress=None):
+    if progress: progress(0, 1, "엑셀 양식 확인 중")
     slots,missing,dup=inspect_excel(data,entries)
     if missing: raise ValueError(f'매칭 누락: {missing}')
     if dup and not allow_duplicates: raise ValueError(f'중복 번호 확인 필요: {dup}')
@@ -328,7 +331,7 @@ def make_excel(data,entries,allow_duplicates=False):
     oldanchors=[E.tostring(a,method='c14n') for a in drawing]; oldrels=[E.tostring(a,method='c14n') for a in rels]
     original_files=files.copy(); added=0
     usedids={x.get('Id') for x in rels}; picid=max([int(x.get('id')) for x in drawing.iter(q(P,'cNvPr'))]+[0])
-    for r,c,n in slots:
+    for slot_index,(r,c,n) in enumerate(slots,1):
         setcell(r,c,None)
         for j in range(3): setcell(r+19+j,c+1,labels[j])
         for j,k in enumerate(('sp1','sp2','sp3')): setcell(r+19+j,c+7,entries[n][2].get(k,'-'))
@@ -345,6 +348,8 @@ def make_excel(data,entries,allow_duplicates=False):
             E.SubElement(nv,q(P,'cNvPr'),id=str(picid),name=f'{n}_{kind}.jpg'); E.SubElement(nv,q(P,'cNvPicPr'))
             bf=E.SubElement(pic,q(P,'blipFill')); E.SubElement(bf,q(A,'blip'),{q(R,'embed'):f'rId{i}'}); E.SubElement(E.SubElement(bf,q(A,'stretch')),q(A,'fillRect'))
             sp=E.SubElement(pic,q(P,'spPr')); xf=E.SubElement(sp,q(A,'xfrm')); E.SubElement(xf,q(A,'off'),x='0',y='0'); E.SubElement(xf,q(A,'ext'),cx=str(CX),cy=str(CY)); E.SubElement(E.SubElement(sp,q(A,'prstGeom'),prst='rect'),q(A,'avLst')); E.SubElement(anchor,q(P,'clientData'))
+        if progress: progress(slot_index, len(slots), "사진 및 온도 입력 중")
+    if progress: progress(1, 1, "엑셀 저장 및 최종 검증 중")
     if oldpath and added:
         files[oldpath]=dump(drawing); files[oldrp]=dump(rels)
         types=xml(files['[Content_Types].xml'])
@@ -398,13 +403,14 @@ def make_excel(data,entries,allow_duplicates=False):
     return result,slots
 
 
-def inspect_batch(books, entries, date):
+def inspect_batch(books, entries, date, progress=None):
     """Validate all uploaded workbooks before generating any output."""
     from collections import defaultdict
     from openpyxl.utils import get_column_letter
     locations=defaultdict(list)
     errors=[]; prepared=[]
     for i,(name,data) in enumerate(books,1):
+        if progress: progress(i-1,len(books),name)
         label=f'[{i}] {name}'
         try:
             m=re.search(r'(\d{4})(?:\(\d+\))?\.xlsx$',name)

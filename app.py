@@ -28,7 +28,7 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.0')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.1')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 generation=st.session_state.setdefault('upload_generation',0)
@@ -43,18 +43,31 @@ if st.session_state.get('input_signature')!=signature:
     st.session_state['input_signature']=signature
 if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and books)):
     st.session_state.pop('results',None)
+    progress=st.progress(0,text='원본 파일 분석 중…')
+    def update(percent, message):
+        progress.progress(int(percent),text=f'{int(percent)}% · {message}')
     try:
-        entries,date=extract_report(word.getvalue())
+        update(5,'원본 파일 및 장비 판별 중…')
+        def pdf_progress(done,total):
+            update(5+45*done/max(total,1),f'PDF 사진 및 온도 추출 중 · {done}/{total}페이지 완료')
+        if not word.getvalue().startswith(b'%PDF-'): update(5,'Word 사진 및 온도 추출 중…')
+        entries,date=extract_report(word.getvalue(),progress=pdf_progress)
+        update(50,'원본 추출 완료 · 엑셀 검증 중…')
         st.info(f'{entries.format_name} / 촬영일 {date} / 원본 사진 번호 {len(entries)}개')
-        prepared,errors=inspect_batch([(f.name,f.getvalue()) for f in books],entries,date)
+        prepared,errors=inspect_batch([(f.name,f.getvalue()) for f in books],entries,date,progress=lambda done,total,name:update(50+15*done/max(total,1),f"엑셀 검증 중 · {done}/{total}개 완료 · {name}"))
         if errors:
+            progress.empty()
             st.error('사진 번호 검증 실패: 전체 작업을 중단했습니다.')
             for error in errors: st.error(error)
         else:
-            results=[]; progress=st.progress(0)
+            results=[]; update(65,"엑셀 검증 완료 · 자동 입력 시작")
             for i,(name,data,slots) in enumerate(prepared):
                 try:
-                    output,slots=make_excel(data,entries,False)
+                    def excel_progress(done,total,phase):
+                        fraction=0 if phase=='엑셀 양식 확인 중' else .9*done/max(total,1)
+                        detail=f' · {done}/{total}개소' if phase=='사진 및 온도 입력 중' else ''
+                        update(65+34*(i+fraction)/len(prepared),f'{i+1}/{len(prepared)} 파일 · {name} · {phase}{detail}')
+                    output,slots=make_excel(data,entries,False,progress=excel_progress)
                 except Exception as e:
                     raise ValueError(f'{name}: {e}') from e
                 rows={}
@@ -70,9 +83,12 @@ if st.button('③ 자동화 작업 시작',type='primary',disabled=not(word and 
                     low, high, delta, status = assess_temperature(entries[n][2])
                     stats['assessment'].append({'사진 번호':n,'최저(℃)':low,'최고(℃)':high,'편차(℃)':delta,'판정':status})
                 results.append((Path(name).stem+'_자동입력완료.xlsx',output,table,len(slots),stats))
-                progress.progress((i+1)/len(prepared))
+                update(65+34*(i+1)/len(prepared),f"엑셀 {i+1}/{len(prepared)}개 처리 완료")
             st.session_state['results']=results
-    except Exception as e: st.error(f'전체 작업 중단: {e}')
+            update(100,'자동화 작업 완료 · 다운로드 준비 완료')
+    except Exception as e:
+        progress.empty()
+        st.error(f'전체 작업 중단: {e}')
 if st.session_state.get('results'):
     st.success(f"전체 검증 완료 · 엑셀 {len(st.session_state['results'])}개 · 파일 내부 중복 0건 · 파일 간 중복 0건 · 삽입 실패 0건")
 for i,(name,data,table,count,stats) in enumerate(st.session_state.get('results',[])):
@@ -120,9 +136,9 @@ if st.button('초기화'):
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.0 기능 안내
+# V1.3.1 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.0 주요 기능**')
+st.markdown('**📋 V1.3.1 주요 기능**')
 for feature in [
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
@@ -140,4 +156,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.0')
+st.caption('Thermal Report Automation · Version 1.3.1')
