@@ -110,6 +110,13 @@ with st.container(border=True):
     st.markdown('**📄 01. 열화상 원본 등록**')
     st.caption('Word 또는 PDF 원본 파일 · 최대 2개 등록 가능')
     originals=st.file_uploader('Word / PDF 원본',type=['doc','docx','pdf'],accept_multiple_files=True,key=f'word_{generation}',disabled=running,label_visibility='collapsed')
+    if len(originals) >= 2:
+        st.markdown(f"""<style>
+        .st-key-word_{generation} [data-testid="stFileUploaderDropzone"] button:not([data-testid="stFileUploaderDeleteBtn"]):not([aria-label*="remove" i]):not([aria-label*="delete" i]):not([title*="remove" i]):not([title*="delete" i]):not(:has([data-testid="stFileUploaderDeleteBtn"])),
+        .st-key-word_{generation} button[data-testid="stFileUploaderAddFileBtn"],
+        .st-key-word_{generation} button[aria-label="Add files"],
+        .st-key-word_{generation} button[aria-label="Browse files"] {{display:none!important;}}
+        </style>""", unsafe_allow_html=True)
     st.caption(f'{len(originals)} / 2개 · 동일 장비 및 동일 촬영 날짜의 원본만 등록 가능합니다.')
     if len(originals)>2:
         st.error('원본 파일은 최대 2개까지 등록할 수 있습니다. 초과 파일을 삭제해 주세요.')
