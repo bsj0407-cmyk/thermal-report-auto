@@ -53,13 +53,14 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
-st.title('🌡️ 열화상 보고서 자동화 V1.3.6')
+st.title('🌡️ 열화상 보고서 자동화 V1.3.7')
 st.caption('Word / PDF 원본 → 엑셀 자동 입력 → 다운로드')
 st.info('본 시스템은 열화상 보고서 작성 시간을 단축하기 위한 업무 자동화 프로그램입니다. 파일은 외부 클라우드 서버에서 처리되며 별도의 영구 저장 기능은 없습니다. 회사의 정보보안 규정을 준수하고, 승인 전에는 기밀이 없는 샘플만 사용해 주세요.')
 def start_job():
     st.session_state['running']=True
     st.session_state.pop('results',None)
     st.session_state.pop('job_summary',None)
+    st.session_state.pop('job_progress',None)
 
 running=st.session_state.get('running',False)
 generation=st.session_state.setdefault('upload_generation',0)
@@ -72,35 +73,56 @@ signature=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in ([wor
 if st.session_state.get('input_signature')!=signature:
     st.session_state.pop('results',None)
     st.session_state.pop('job_summary',None)
+    st.session_state.pop('job_progress',None)
     st.session_state['input_signature']=signature
 st.button('③ 자동화 작업 진행 중…' if running else '③ 자동화 작업 시작',type='primary',disabled=running or not(word and books),on_click=start_job,key='start_job')
+STAGES=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
+
+def render_progress(container, snapshot):
+    percent, message, stage, state = (snapshot[k] for k in ('percent','message','stage','state'))
+    with container.container():
+        st.progress(percent,text=f'{percent}% · {message}')
+        for j,label in enumerate(STAGES):
+            if j < stage or state == 'complete':
+                mark='✅'
+            elif j == stage:
+                mark='❌' if state == 'failed' else '⏳'
+            else:
+                mark='○'
+            st.markdown(f'{mark} {label}')
+
+progress_area=st.empty()
 if running:
-    progress=st.progress(0,text='원본 파일 분석 중…')
-    checklist=st.empty()
-    stages=('원본 파일 및 장비 판별','사진 및 온도 데이터 추출','엑셀 사진 번호 검증','엑셀 자동 입력','최종 검증 및 다운로드 준비')
     stage=0
     meta={}
-    def update(percent, message):
-        progress.progress(int(percent),text=f'{int(percent)}% · {message}')
-        with checklist.container():
-            for j,label in enumerate(stages):
-                st.markdown(f"{'✅' if j<stage else '⏳' if j==stage else '○'} {label}")
+    def update(percent, message, state='running'):
+        snapshot={'percent':int(percent),'message':message,'stage':stage,'state':state}
+        st.session_state['job_progress']=snapshot
+        render_progress(progress_area,snapshot)
+    def fail_progress():
+        previous=st.session_state.get('job_progress',{})
+        update(min(previous.get('percent',0),99),f'{STAGES[min(stage,4)]} 단계에서 작업 중단', 'failed')
     try:
         update(0,'원본 파일 및 장비 판별 중…')
+        raw=word.getvalue()
+        if not (raw.startswith(b'%PDF-') or raw.startswith(b'PK')):
+            raise ValueError('지원하지 않는 원본 파일 형식입니다. 구형 DOC는 DOCX로 저장하세요.')
         stage=1
         def pdf_progress(done,total):
             update(5+45*done/max(total,1),f'PDF 사진 및 온도 추출 중 · {done}/{total}페이지 완료')
         update(5,'원본 사진 및 온도 추출 중…')
-        entries,date=extract_report(word.getvalue(),progress=pdf_progress)
+        entries,date=extract_report(raw,progress=pdf_progress)
         meta={'format':entries.format_name,'date':date,'count':len(entries)}
         stage=2
         update(50,'원본 추출 완료 · 엑셀 검증 중…')
         prepared,errors=inspect_batch([(f.name,f.getvalue()) for f in books],entries,date,progress=lambda done,total,name:update(50+15*done/max(total,1),f"엑셀 검증 중 · {done}/{total}개 완료 · {name}"))
         if errors:
             st.session_state['job_summary']={**meta,'errors':errors,'stage':stage}
+            fail_progress()
         else:
             stage=3; results=[]; update(65,"엑셀 검증 완료 · 자동 입력 시작")
             for i,(name,data,slots) in enumerate(prepared):
+                stage=3
                 try:
                     def excel_progress(done,total,phase):
                         fraction=0 if phase=='엑셀 양식 확인 중' else .9*done/max(total,1)
@@ -128,13 +150,16 @@ if running:
             update(99,'최종 결과 정리 중…')
             st.session_state['job_summary']={**meta,'errors':[],'stage':5}
             stage=5
-            update(100,'자동화 작업 완료 · 다운로드 준비 완료')
+            update(100,'자동화 작업 완료 · 다운로드 준비 완료','complete')
     except Exception as e:
         st.session_state.pop('results',None)
         st.session_state['job_summary']={**meta,'errors':[str(e)],'stage':stage}
+        fail_progress()
     finally:
         st.session_state['running']=False
     st.rerun()
+if not running and st.session_state.get('job_progress'):
+    render_progress(progress_area,st.session_state['job_progress'])
 summary=st.session_state.get('job_summary')
 if summary:
     errors=summary['errors']
@@ -218,17 +243,18 @@ if results:
     st.download_button(f'전체 ZIP 다운로드 ({len(results)}개 파일)',buf.getvalue(),'thermal_reports.zip',mime='application/zip')
 if st.button('초기화',disabled=running):
     st.session_state.pop('job_summary',None)
+    st.session_state.pop('job_progress',None)
     st.session_state.pop('results',None)
     st.session_state.pop('input_signature',None)
     st.session_state['upload_generation']=generation+1
     st.rerun()
 
-# V1.3.6 기능 안내
+# V1.3.7 기능 안내
 st.divider()
-st.markdown('**📋 V1.3.6 주요 기능**')
+st.markdown('**📋 V1.3.7 주요 기능**')
 for feature in [
     '보고서별 접이식 상세 카드 및 신호등 판정 표시',
-    '실시간 진행률 및 작업 단계 체크리스트, 결과 요약 카드',
+    '실시간 진행률 및 작업 단계 체크리스트 (완료·오류 후에도 유지), 결과 요약 카드',
     '기존 보고서 부분 수정: 사진 번호가 있는 빈 위치만 입력',
     '실물사진 바로 위 숫자로 사진 자동 매칭',
     '실물 사진 및 열화상 사진 자동 삽입 (229.3 × 173.3px)',
@@ -245,4 +271,4 @@ for feature in [
     '초기화 버튼으로 업로드 파일 및 작업 결과 지우기',
 ]:
     st.caption('✓ ' + feature)
-st.caption('Thermal Report Automation · Version 1.3.6')
+st.caption('Thermal Report Automation · Version 1.3.7')
